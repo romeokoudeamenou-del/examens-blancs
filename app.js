@@ -214,6 +214,7 @@ function renderHeader() {
   $('#t1').textContent = ex.name;
   $('#t2').textContent = S.cfg.school + ' · ' + S.cfg.year;
   $('#logo').src = S.cfg.logo || 'icon.png';
+  const fav = $('link[rel=icon]'); if (fav) fav.href = S.cfg.logo || 'icon.png';
   $('#tools').innerHTML = `<select data-a="exam" aria-label="Examen">${S.exams.map(e => `<option value="${esc(e.id)}" ${e.id === S.cur ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
     <button data-a="newex" title="Créer un nouvel examen">＋ Nouvel examen</button>
     <span class="pill saved" id="sv"><i></i><span>Enregistré</span></span>
