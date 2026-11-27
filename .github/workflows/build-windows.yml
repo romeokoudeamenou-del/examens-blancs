@@ -16,9 +16,20 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # jpackage a besoin de WiX 3.x pour produire un .exe / .msi
+      - name: Compiler
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/classes, build/input, dist, portable | Out-Null
+          $src = Get-ChildItem src/main/java -Recurse -Filter *.java | ForEach-Object FullName
+          javac -encoding UTF-8 -d build/classes $src
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item src/main/resources/web build/classes/web -Recurse
+          jar --create --file build/input/examens-blancs.jar --main-class app.examens.Main -C build/classes .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: WiX Toolset 3
         shell: pwsh
+        continue-on-error: true
         run: |
           if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
             choco install wixtoolset --no-progress -y
@@ -26,9 +37,20 @@ jobs:
           $wix = Get-ChildItem "${env:ProgramFiles(x86)}\WiX Toolset v3*\bin" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($wix) { $wix.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
 
-      - name: Construire l'installeur
-        shell: cmd
-        run: call build.bat
+      - name: Version portable (zip)
+        shell: pwsh
+        run: |
+          $common = @('--name','Examens Blancs','--app-version','1.0.0','--input','build/input','--main-jar','examens-blancs.jar','--main-class','app.examens.Main','--icon','packaging/icon.ico','--add-modules','java.desktop,java.xml,java.net.http,jdk.httpserver,java.logging','--java-options','-Dfile.encoding=UTF-8','--java-options','-Xmx384m')
+          jpackage --type app-image @common --dest portable
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive -Path 'portable/Examens Blancs' -DestinationPath 'dist/ExamensBlancs-portable.zip' -Force
+
+      - name: Installeur .exe
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $common = @('--name','Examens Blancs','--app-version','1.0.0','--input','build/input','--main-jar','examens-blancs.jar','--main-class','app.examens.Main','--icon','packaging/icon.ico','--add-modules','java.desktop,java.xml,java.net.http,jdk.httpserver,java.logging','--java-options','-Dfile.encoding=UTF-8','--java-options','-Xmx384m')
+          jpackage --type exe @common --dest dist --vendor 'Examens Blancs' --win-menu --win-menu-group 'Examens Blancs' --win-shortcut --win-dir-chooser --win-per-user-install --win-upgrade-uuid 3f6c1d0e-8b52-4c7a-9d1e-5a2b7c4e9f10
 
       - uses: actions/upload-artifact@v4
         with:
