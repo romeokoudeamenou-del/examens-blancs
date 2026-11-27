@@ -199,6 +199,18 @@ canvas#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-in
 .bul input.obs{width:100%;min-width:140px}
 .bul td small{display:block;color:var(--mut)}
 
+/* ===== Pied de page : auteur ===== */
+footer.bio{margin-top:44px;padding:22px 0 4px;border-top:1px solid var(--line)}
+.bio-in{max-width:520px;margin:auto;display:flex;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;color:var(--mut)}
+.bio-in .coder{width:112px;height:auto;flex:none;animation:pop .6s both}
+.bio-in .cursor{animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.bio-txt h3{margin:0;color:var(--ink);font-size:1.15rem;letter-spacing:.3px}
+.bio-txt p{margin:2px 0 0}
+.bio-txt .role{color:var(--ac);font-weight:700}
+.bio-txt a{color:var(--ink);font-weight:700;text-decoration:none}
+.bio-txt a:hover{text-decoration:underline}
+
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;transition-duration:.01ms!important}
 }

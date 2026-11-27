@@ -440,6 +440,29 @@ async function loadBackups() {
   } catch (e) { box.textContent = 'Impossible de lister les sauvegardes : ' + e.message }
 }
 
+// ============================================================ pied de page (fixe, fourni avec l'application)
+const CODER_SVG = `<svg class="coder" viewBox="0 0 140 110" role="img" aria-label="Illustration : un développeur devant son ordinateur">
+  <ellipse cx="70" cy="104" rx="60" ry="5" fill="rgba(0,0,0,.12)"/>
+  <rect x="8" y="88" width="124" height="7" rx="3.5" fill="#8b5e3c"/>
+  <rect x="14" y="94" width="6" height="12" rx="2" fill="#6b4529"/><rect x="120" y="94" width="6" height="12" rx="2" fill="#6b4529"/>
+  <path d="M34 88 C34 62 46 56 60 56 C74 56 86 62 86 88 Z" fill="#4f46e5"/>
+  <rect x="54" y="48" width="12" height="10" rx="4" fill="#f1c9a5"/>
+  <circle cx="60" cy="38" r="15" fill="#f6d3b3"/>
+  <path d="M44 36 C44 22 56 20 62 22 C72 20 77 28 76 37 C70 31 58 31 44 36 Z" fill="#2b2b3a"/>
+  <rect x="48" y="36" width="10" height="8" rx="3" fill="none" stroke="#2b2b3a" stroke-width="1.6"/><rect x="62" y="36" width="10" height="8" rx="3" fill="none" stroke="#2b2b3a" stroke-width="1.6"/>
+  <path d="M58 40 H62" stroke="#2b2b3a" stroke-width="1.6"/>
+  <path d="M55 47 Q60 50 65 47" stroke="#a0603a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <path d="M40 66 C52 80 70 82 92 78" stroke="#4338ca" stroke-width="9" fill="none" stroke-linecap="round"/>
+  <path d="M82 90 L88 62 L128 62 L128 90 Z" fill="#1f2937"/>
+  <rect x="90" y="66" width="34" height="20" rx="2" fill="#0f172a"/>
+  <rect x="94" y="70" width="14" height="2.6" rx="1.3" fill="#22d3ee"/><rect x="94" y="75" width="22" height="2.6" rx="1.3" fill="#a78bfa"/>
+  <rect x="98" y="80" width="12" height="2.6" rx="1.3" fill="#4ade80"/><rect class="cursor" x="112" y="80" width="3" height="3" fill="#fff"/>
+  <rect x="78" y="88" width="56" height="3" rx="1.5" fill="#374151"/>
+</svg>`;
+function footerBio() {
+  return `<footer class="bio np"><div class="bio-in">${CODER_SVG}<div class="bio-txt"><h3>KOUDEAMENOU K.R</h3><p class="role">Développeur Junior</p><p>Contacts : <a href="tel:90575623">90575623</a></p></div></div></footer>`;
+}
+
 // ============================================================ rendu
 const VIEWS = { home: vHome, notes: vNotes, rang: vRang, gen: vGen, stats: vStats, bul: vBul, doc: vDoc, eleves: vEleves, cfg: vCfg };
 async function sha(t) {
@@ -456,7 +479,7 @@ function draw() {
     $('#pw').focus(); return;
   }
   if (!S.cfg.classes.includes(UI.cls)) UI.cls = S.cfg.classes[0] || '';
-  v.classList.remove('enter'); v.innerHTML = VIEWS[UI.tab](); void v.offsetWidth; v.classList.add('enter');
+  v.classList.remove('enter'); v.innerHTML = VIEWS[UI.tab]() + footerBio(); void v.offsetWidth; v.classList.add('enter');
   animateCounts();
   if (UI.tab === 'cfg') afterCfg();
   setStatus(dirty ? 'pending' : 'saved');
