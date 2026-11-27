@@ -16,29 +16,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Trouver le projet
-        shell: pwsh
-        run: |
-          $m = Get-ChildItem -Recurse -Filter Main.java | Where-Object { $_.FullName -match 'app[\\/]examens' } | Select-Object -First 1
-          if (-not $m) {
-            Write-Host "Fichiers presents dans le depot :"
-            Get-ChildItem -Recurse -Depth 3 | ForEach-Object FullName
-            Write-Error "Main.java introuvable : le dossier src n'a pas ete envoye sur GitHub."
-            exit 1
-          }
-          $root = $m.Directory.Parent.Parent.Parent.Parent.Parent.FullName
-          Write-Host "Projet trouve dans : $root"
-          "ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
       - name: Compiler
         shell: pwsh
-        working-directory: ${{ env.ROOT }}
         run: |
-          New-Item -ItemType Directory -Force build/classes, build/input, dist, portable | Out-Null
-          $src = Get-ChildItem src/main/java -Recurse -Filter *.java | ForEach-Object FullName
+          New-Item -ItemType Directory -Force build/classes/web, build/input, dist, portable, packaging | Out-Null
+          $src = Get-ChildItem -Recurse -Filter *.java | ForEach-Object FullName
+          Write-Host "Fichiers Java trouves :"; $src
           javac -encoding UTF-8 -d build/classes $src
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Copy-Item src/main/resources/web build/classes/web -Recurse
+          java "-Djava.awt.headless=true" -cp build/classes app.examens.Icons packaging
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($n in 'index.html','style.css','app.js') {
+            $f = Get-ChildItem -Recurse -Filter $n | Where-Object { $_.FullName -notmatch '[\\/]build[\\/]' } | Select-Object -First 1
+            if (-not $f) { Write-Error "Fichier manquant dans le depot : $n"; exit 1 }
+            Copy-Item $f.FullName build/classes/web/
+          }
+          Copy-Item packaging/icon.png build/classes/web/icon.png
           jar --create --file build/input/examens-blancs.jar --main-class app.examens.Main -C build/classes .
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
@@ -54,7 +47,6 @@ jobs:
 
       - name: Version portable (zip)
         shell: pwsh
-        working-directory: ${{ env.ROOT }}
         run: |
           $common = @('--name','Examens Blancs','--app-version','1.0.0','--input','build/input','--main-jar','examens-blancs.jar','--main-class','app.examens.Main','--icon','packaging/icon.ico','--add-modules','java.desktop,java.xml,java.net.http,jdk.httpserver,java.logging','--java-options','-Dfile.encoding=UTF-8','--java-options','-Xmx384m')
           jpackage --type app-image @common --dest portable
@@ -63,7 +55,6 @@ jobs:
 
       - name: Installeur .exe
         shell: pwsh
-        working-directory: ${{ env.ROOT }}
         continue-on-error: true
         run: |
           $common = @('--name','Examens Blancs','--app-version','1.0.0','--input','build/input','--main-jar','examens-blancs.jar','--main-class','app.examens.Main','--icon','packaging/icon.ico','--add-modules','java.desktop,java.xml,java.net.http,jdk.httpserver,java.logging','--java-options','-Dfile.encoding=UTF-8','--java-options','-Xmx384m')
@@ -72,4 +63,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ExamensBlancs-Windows
-          path: ${{ env.ROOT }}/dist/*
+          path: dist/*
