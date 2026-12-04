@@ -56,10 +56,12 @@ public final class Server {
                 api(ex, path, m);
             } else if (read) staticFile(ex, path);
             else sendJson(ex, 405, Map.of("error", "Méthode non autorisée"));
+        } catch (Store.Conflict e) {
+            sendJson(ex, 409, Map.of("error", e.getMessage(), "conflict", true));
         } catch (IllegalArgumentException e) {
             sendJson(ex, 400, Map.of("error", e.getMessage()));
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.error("Erreur sur " + ex.getRequestMethod() + " " + ex.getRequestURI().getPath(), e);
             sendJson(ex, 500, Map.of("error", String.valueOf(e.getMessage())));
         } finally {
             ex.close();
@@ -89,11 +91,17 @@ public final class Server {
             case "/api/state" -> {
                 if (m.equals("GET")) {
                     String s = store.read();
+                    ex.getResponseHeaders().set("X-Rev", String.valueOf(store.rev()));
+                    String rec = store.takeRecovered();
+                    if (rec != null) ex.getResponseHeaders().set("X-Recovered", rec);
                     if (s == null) { ex.sendResponseHeaders(204, -1); return; }
                     send(ex, 200, MIME.get("json"), s.getBytes(StandardCharsets.UTF_8));
                 } else if (m.equals("PUT") || m.equals("POST")) {
-                    store.write(new String(body(ex), StandardCharsets.UTF_8));
-                    sendJson(ex, 200, Map.of("ok", true, "savedAt", System.currentTimeMillis()));
+                    String br = ex.getRequestHeaders().getFirst("X-Base-Rev");
+                    Long base = null;
+                    try { if (br != null) base = Long.parseLong(br.trim()); } catch (NumberFormatException ignored) { }
+                    long r = store.write(new String(body(ex), StandardCharsets.UTF_8), base);
+                    sendJson(ex, 200, Map.of("ok", true, "savedAt", System.currentTimeMillis(), "rev", r));
                 } else sendJson(ex, 405, Map.of("error", "Méthode non autorisée"));
             }
             case "/api/backups" -> sendJson(ex, 200, Map.of("backups", store.listBackups()));
@@ -101,7 +109,38 @@ public final class Server {
             case "/api/backups/restore" -> {
                 Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
                 String name = o instanceof Map<?, ?> mm ? String.valueOf(mm.get("name")) : null;
-                send(ex, 200, MIME.get("json"), store.restore(name).getBytes(StandardCharsets.UTF_8));
+                String restored = store.restore(name);
+                ex.getResponseHeaders().set("X-Rev", String.valueOf(store.rev()));
+                send(ex, 200, MIME.get("json"), restored.getBytes(StandardCharsets.UTF_8));
+            }
+            case "/api/settings" -> {
+                if (m.equals("GET")) { sendJson(ex, 200, store.settings()); return; }
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                try {
+                    store.setExternalDir(o instanceof Map<?, ?> mm && mm.get("externalDir") != null ? mm.get("externalDir").toString() : "");
+                } catch (IOException e) { throw new IllegalArgumentException("Dossier inutilisable : " + e.getMessage()); }
+                sendJson(ex, 200, store.settings());
+            }
+            case "/api/backups/external" -> {
+                try { sendJson(ex, 200, Map.of("ok", true, "dir", store.backupExternalNow())); }
+                catch (IOException e) { throw new IllegalArgumentException(e.getMessage()); }
+            }
+            case "/api/pick-dir" -> {
+                if (GraphicsEnvironment.isHeadless()) { sendJson(ex, 501, Map.of("error", "Sélection impossible ici : saisissez le chemin")); return; }
+                String[] chosen = new String[1];
+                try {
+                    javax.swing.SwingUtilities.invokeAndWait(() -> {
+                        javax.swing.JFileChooser fc = new javax.swing.JFileChooser();
+                        fc.setDialogTitle("Dossier de copie de sécurité (clé USB, disque externe…)");
+                        fc.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+                        if (fc.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) chosen[0] = fc.getSelectedFile().getAbsolutePath();
+                    });
+                } catch (Exception e) { throw new IOException(e); }
+                sendJson(ex, 200, Map.of("path", chosen[0] == null ? "" : chosen[0]));
+            }
+            case "/api/log" -> {
+                Log.client(new String(body(ex), StandardCharsets.UTF_8));
+                sendJson(ex, 200, Map.of("ok", true));
             }
             case "/api/export/xlsx" -> {
                 Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));

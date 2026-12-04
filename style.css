@@ -199,6 +199,11 @@ canvas#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-in
 .bul input.obs{width:100%;min-width:140px}
 .bul td small{display:block;color:var(--mut)}
 
+/* ===== Fenêtre de dialogue ===== */
+dialog.dlg{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:22px;width:min(92vw,420px);box-shadow:0 24px 60px rgba(0,0,0,.35)}
+dialog.dlg::backdrop{background:rgba(10,15,31,.55);backdrop-filter:blur(3px)}
+dialog.dlg[open]{animation:pop .3s cubic-bezier(.2,1.3,.4,1)}
+
 /* ===== Pied de page : auteur ===== */
 footer.bio{margin-top:44px;padding:22px 0 4px;border-top:1px solid var(--line)}
 .bio-in{max-width:520px;margin:auto;display:flex;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;color:var(--mut)}
@@ -229,3 +234,10 @@ footer.bio{margin-top:44px;padding:22px 0 4px;border-top:1px solid var(--line)}
   .bars i,.hist i,.prog i,.pod .blk{background:#000!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body.print-one .bul:not(.chosen){display:none!important}
 }
+
+.toast .tact{margin-left:12px;background:rgba(255,255,255,.22);color:inherit;border:0;border-radius:8px;padding:4px 10px;font-weight:700;cursor:pointer}
+.toast .tact:hover{background:rgba(255,255,255,.38)}
+#toasts{pointer-events:none}#toasts .toast{pointer-events:auto}
+.alertbar{position:sticky;top:0;z-index:90;padding:10px 16px;font-weight:600;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.alertbar[hidden]{display:none}
+.alertbar.err{background:#b91c1c;color:#fff}.alertbar.warn{background:#b45309;color:#fff}

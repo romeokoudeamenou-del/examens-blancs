@@ -28,13 +28,29 @@ public final class Store {
     private final Path state;
     private final Path backups;
     private long lastAutoBackup = 0;
+    private long rev = 1;
+    private int lastStudents = -1;
+    private String recovered = null;
+    private String externalDir = "";
+    private String externalError = null;
+
+    /** Écriture refusée : les données ont été modifiées ailleurs (autre fenêtre) depuis la lecture. */
+    public static final class Conflict extends RuntimeException {
+        public Conflict() { super("Les données ont été modifiées dans une autre fenêtre. Rechargez la page."); }
+    }
 
     public Store(Path dir) throws IOException {
         this.dir = dir;
         this.state = dir.resolve("state.json");
         this.backups = dir.resolve("backups");
         Files.createDirectories(backups);
+        loadSettings();
     }
+
+    public synchronized long rev() { return rev; }
+
+    /** Nom de la sauvegarde utilisée après une réparation (ou « aucune »), une seule fois. */
+    public synchronized String takeRecovered() { String r = recovered; recovered = null; return r; }
 
     /** Dossier des données selon le système (APPDATA sous Windows). */
     public static Path defaultDir() {
@@ -49,14 +65,59 @@ public final class Store {
 
     public synchronized String read() throws IOException {
         if (!Files.exists(state)) return null;
-        return Files.readString(state, StandardCharsets.UTF_8);
+        String s;
+        try {
+            s = Files.readString(state, StandardCharsets.UTF_8);
+            if (Json.parse(s) instanceof Map) return s;
+        } catch (Exception e) {
+            Log.error("state.json illisible", e);
+        }
+        return recover();
+    }
+
+    /** state.json est abîmé : on le met de côté et on reprend la dernière sauvegarde valide. */
+    private String recover() throws IOException {
+        String stamp = LocalDateTime.now().format(STAMP);
+        Files.move(state, backups.resolve("corrompu-" + stamp + ".json"), StandardCopyOption.REPLACE_EXISTING);
+        List<Path> all = new ArrayList<>();
+        try (Stream<Path> st = Files.list(backups)) {
+            st.filter(p -> SAFE_NAME.matcher(p.getFileName().toString()).matches() && !p.getFileName().toString().startsWith("corrompu-")).forEach(all::add);
+        }
+        all.sort(Comparator.comparing((Path p) -> p.getFileName().toString()).reversed());
+        for (Path p : all) {
+            try {
+                String j = Files.readString(p, StandardCharsets.UTF_8);
+                if (Json.parse(j) instanceof Map) {
+                    Files.writeString(state, j, StandardCharsets.UTF_8);
+                    recovered = p.getFileName().toString();
+                    Log.info("Données réparées depuis " + recovered);
+                    return j;
+                }
+            } catch (Exception ignored) { /* sauvegarde suivante */ }
+        }
+        recovered = "aucune";
+        Log.info("state.json abîmé et aucune sauvegarde valide");
+        return null;
+    }
+
+    private static int studentCount(Object parsed) {
+        return parsed instanceof Map<?, ?> m && m.get("students") instanceof List<?> l ? l.size() : -1;
     }
 
     /** Valide puis écrit le JSON. Une sauvegarde automatique est faite si la dernière date de plus de 30 min. */
-    public synchronized void write(String json) throws IOException {
+    public synchronized long write(String json) throws IOException { return write(json, null); }
+
+    public synchronized long write(String json, Long baseRev) throws IOException {
         Object parsed = Json.parse(json);
         if (!(parsed instanceof Map)) throw new IllegalArgumentException("Les données doivent être un objet JSON");
-        if (Files.exists(state)) autoBackupIfDue();
+        if (baseRev != null && baseRev != rev) throw new Conflict();
+        int n = studentCount(parsed);
+        if (Files.exists(state)) {
+            if (lastStudents < 0) { try { lastStudents = studentCount(Json.parse(Files.readString(state, StandardCharsets.UTF_8))); } catch (Exception ignored) { } }
+            if (lastStudents >= 5 && n >= 0 && n * 2 < lastStudents) { copyTo("avant-reduction-"); Log.info("Forte baisse du nombre d'élèves (" + lastStudents + " → " + n + ") : sauvegarde de sécurité"); }
+            autoBackupIfDue();
+        }
+        lastStudents = n;
         Path tmp = dir.resolve("state.json.tmp");
         Files.writeString(tmp, json, StandardCharsets.UTF_8);
         try {
@@ -64,6 +125,7 @@ public final class Store {
         } catch (AtomicMoveNotSupportedException e) {
             Files.move(tmp, state, StandardCopyOption.REPLACE_EXISTING);
         }
+        return ++rev;
     }
 
     private void autoBackupIfDue() throws IOException {
@@ -99,7 +161,68 @@ public final class Store {
             target = backups.resolve(name);
         }
         Files.copy(state, target);
+        mirror(target);
         return name;
+    }
+
+    // ------------------------------------------------------------------ copie externe (clé USB, autre dossier)
+
+    private void loadSettings() {
+        try {
+            Path f = dir.resolve("settings.json");
+            if (Files.exists(f) && Json.parse(Files.readString(f, StandardCharsets.UTF_8)) instanceof Map<?, ?> m && m.get("externalDir") != null)
+                externalDir = String.valueOf(m.get("externalDir"));
+        } catch (Exception e) { Log.error("settings.json illisible", e); }
+    }
+
+    public synchronized Map<String, Object> settings() {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("externalDir", externalDir);
+        o.put("externalError", externalError);
+        return o;
+    }
+
+    /** Définit (ou efface, si vide) le dossier de copie externe ; le dossier est créé et testé. */
+    public synchronized void setExternalDir(String d) throws IOException {
+        d = d == null ? "" : d.trim();
+        if (!d.isEmpty()) {
+            Path p = Paths.get(d);
+            Files.createDirectories(p);
+            Path t = p.resolve(".test-ecriture");
+            Files.writeString(t, "ok");
+            Files.delete(t);
+        }
+        externalDir = d;
+        externalError = null;
+        Files.writeString(dir.resolve("settings.json"), Json.stringify(Map.of("externalDir", d)), StandardCharsets.UTF_8);
+    }
+
+    private void mirror(Path src) {
+        if (externalDir.isEmpty()) return;
+        try {
+            Path ext = Paths.get(externalDir);
+            Files.createDirectories(ext);
+            Files.copy(src, ext.resolve(src.getFileName().toString()), StandardCopyOption.REPLACE_EXISTING);
+            List<Path> autos = new ArrayList<>();
+            try (Stream<Path> s = Files.list(ext)) {
+                s.filter(p -> p.getFileName().toString().startsWith("auto-") && SAFE_NAME.matcher(p.getFileName().toString()).matches()).forEach(autos::add);
+            }
+            autos.sort(Comparator.comparing((Path p) -> p.getFileName().toString()).reversed());
+            for (int k = KEEP_AUTO; k < autos.size(); k++) Files.deleteIfExists(autos.get(k));
+            externalError = null;
+        } catch (Exception e) {
+            externalError = String.valueOf(e.getMessage());
+            Log.error("Copie externe impossible vers " + externalDir, e);
+        }
+    }
+
+    /** Copie immédiate de l'état actuel vers le dossier externe. */
+    public synchronized String backupExternalNow() throws IOException {
+        if (externalDir.isEmpty()) throw new IllegalArgumentException("Aucun dossier externe n'est défini");
+        if (!Files.exists(state)) throw new IOException("Aucune donnée à sauvegarder pour le moment");
+        copyTo("manuel-");
+        if (externalError != null) throw new IOException("Copie externe impossible : " + externalError);
+        return externalDir;
     }
 
     private void pruneAuto() throws IOException {

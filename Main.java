@@ -16,7 +16,7 @@ import java.time.Duration;
  * Options : --no-browser (ne pas ouvrir la fenêtre), --headless (aucune interface Java), --port=N, --data=DOSSIER
  */
 public final class Main {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
     private static final int DEFAULT_PORT = 8765;
 
     private static Server server;
@@ -36,6 +36,10 @@ public final class Main {
         if (headless) noBrowser = noBrowser || headlessFlag;
 
         Store store = new Store(Store.defaultDir());
+        Log.init(store.dir());
+        Log.info("Démarrage " + VERSION + " (Java " + System.getProperty("java.version") + ")");
+        try { store.read(); } catch (Exception e) { Log.error("Lecture initiale des données", e); }
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> Log.error("Exception non gérée dans " + t.getName(), e));
         try {
             server = new Server(store, port, Main::quit);
         } catch (BindException busy) {
