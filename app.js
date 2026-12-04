@@ -82,12 +82,15 @@ async function api(path, opt = {}) {
     let j = {};
     try { j = await r.json(); m = j.error || m } catch (e) { /* corps vide */ }
     const err = new Error(m); err.status = r.status; err.conflict = !!j.conflict;
+    if (r.status === 401 && !path.startsWith('/api/login') && !UI.login) { UI.login = true; try { draw() } catch (x) { /* ignoré */ } }
     throw err;
   }
   return r;
 }
 
-let saveTimer = 0, saving = false, dirty = false, REV = null, conflict = false, failCount = 0;
+let saveTimer = 0, saving = false, dirty = false, REV = null, conflict = false, failCount = 0, mergeTries = 0, BASE = null, ME = null;
+const clone = o => JSON.parse(JSON.stringify(o));
+const isRO = () => !!(ME && ME.role === 'lecture');
 
 /** Bandeau d'alerte persistant (ne disparaît pas tout seul) : erreurs d'enregistrement, conflit, réparation. */
 let barKind = '';
@@ -97,6 +100,66 @@ function alertBar(kind, html, cls = 'err') {
   if (!b) { b = document.createElement('div'); b.id = 'alertbar'; b.className = 'alertbar np'; b.setAttribute('role', 'alert'); document.body.prepend(b) }
   barKind = kind; b.className = 'alertbar np ' + cls; b.innerHTML = html; b.hidden = false;
 }
+
+// ---------- plusieurs postes : fusion à trois voies (base = dernier état synchronisé, mine = ici, theirs = serveur)
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const isObj = o => o && typeof o === 'object' && !Array.isArray(o);
+function overlay(b, m, t, depth) {
+  b = b || {};
+  for (const k of Object.keys(m)) if (!same(m[k], b[k])) t[k] = depth > 0 && isObj(m[k]) && isObj(t[k]) ? overlay(b[k], m[k], t[k], depth - 1) : m[k];
+  for (const k of Object.keys(b)) if (!(k in m) && same(t[k], b[k])) delete t[k];
+  return t;
+}
+function mergeById(base, mine, theirs, onBoth) {
+  const bM = new Map(base.map(x => [x.id, x])), mM = new Map(mine.map(x => [x.id, x])), tM = new Map(theirs.map(x => [x.id, x]));
+  const out = []; let conflicts = 0;
+  for (const [id, t] of tM) {
+    const b = bM.get(id), m = mM.get(id);
+    if (!m) { if (b && same(b, t)) continue; out.push(t); if (b) conflicts++; continue }
+    if (!b || same(m, b)) { out.push(!b ? m : t); continue }
+    if (same(t, b)) { out.push(m); continue }
+    out.push(onBoth(b, m, clone(t))); conflicts++;
+  }
+  for (const [id, m] of mM) if (!tM.has(id)) { const b = bM.get(id); if (!b) out.push(m); else if (!same(b, m)) { out.push(m); conflicts++ } }
+  return { list: out, conflicts };
+}
+function merge3(base, mine, theirs) {
+  const out = clone(theirs); let conflicts = 0;
+  if (!same(mine.cfg, base.cfg)) { out.cfg = clone(mine.cfg); if (!same(theirs.cfg, base.cfg)) conflicts++ }
+  const ex = mergeById(base.exams, mine.exams, theirs.exams, (b, m, t) => overlay(b, m, t, 2));
+  out.exams = ex.list; conflicts += ex.conflicts;
+  const st = mergeById(base.students, mine.students, theirs.students, (b, m, t) => overlay(b, m, t, 4));
+  out.students = st.list; conflicts += st.conflicts;
+  out.cur = out.exams.some(e => e.id === mine.cur) ? mine.cur : (out.exams[0] || {}).id;
+  out.ui = mine.ui;
+  out.log = (mine.log || []).filter(l => !(base.log || []).some(x => same(x, l))).concat(theirs.log || []);
+  return { state: out, conflicts };
+}
+async function mergeWithServer() {
+  const r = await fetch('/api/state', { headers: { 'X-App': 'examens' } });
+  if (r.status !== 200) throw new Error('Lecture impossible');
+  const theirs = migrate(await r.json());
+  const res = merge3(BASE || theirs, S, theirs);
+  S = migrate(res.state); validateState(S);
+  REV = +r.headers.get('X-Rev') || REV; BASE = clone(theirs);
+  draw();
+  toast(res.conflicts ? 'Fusionné avec un autre poste (' + res.conflicts + ' modification(s) en conflit : la vôtre a été gardée)' : 'Fusionné avec les modifications d’un autre poste', res.conflicts ? 'warn' : 'good');
+}
+async function poll() {
+  if (!S || conflict || dirty || saving || document.hidden || UI.serverDown || UI.login) return;
+  const ae = document.activeElement, editing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+  if (editing && (ae.tagName === 'SELECT' || String(ae.value || '') !== '')) return;
+  try {
+    const { rev } = await (await api('/api/rev')).json();
+    if (rev === REV) return;
+    const r = await api('/api/state');
+    if (r.status !== 200) return;
+    S = migrate(await r.json()); validateState(S); REV = +r.headers.get('X-Rev') || rev; BASE = clone(S);
+    draw(); toast('Données mises à jour par un autre poste', 'good');
+    if (editing && ae.id) { const n = document.getElementById(ae.id); if (n) n.focus() }
+  } catch (e) { /* réseau coupé : on réessaiera */ }
+}
+setInterval(poll, 8000);
 
 /** Annuler : instantanés de l'état avant les actions destructrices (suppression, import). */
 const UNDO = [];
@@ -117,7 +180,7 @@ function setStatus(kind, msg) {
   el.className = 'pill ' + kind;
   el.lastElementChild.textContent = { saved: 'Enregistré', pending: 'Modifications…', saving: 'Enregistrement…', error: msg || 'Erreur d’enregistrement' }[kind];
 }
-function save() { dirty = true; setStatus('pending'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 350) }
+function save() { if (isRO()) return; dirty = true; setStatus('pending'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 350) }
 async function flush() {
   if (conflict) return;
   if (saving) { saveTimer = setTimeout(flush, 200); return }
@@ -126,10 +189,14 @@ async function flush() {
   try {
     const r = await api('/api/state', { method: 'PUT', body: JSON.stringify(S), headers: Object.assign({ 'Content-Type': 'application/json' }, REV != null ? { 'X-Base-Rev': String(REV) } : {}) });
     const j = await r.json(); if (j.rev) REV = j.rev;
-    failCount = 0; alertBar('save', '');
+    failCount = 0; mergeTries = 0; BASE = clone(S); alertBar('save', '');
     setStatus(dirty ? 'pending' : 'saved');
   } catch (e) {
-    if (e.conflict) {
+    if (e.conflict && mergeTries < 3) {
+      mergeTries++;
+      try { await mergeWithServer(); dirty = true; saveTimer = setTimeout(flush, 50) }
+      catch (x) { conflict = true; dirty = false; setStatus('error', 'Conflit') }
+    } else if (e.conflict) {
       conflict = true; dirty = false; setStatus('error', 'Conflit');
       alertBar('conflict', '⚠ Ces données ont été modifiées dans une autre fenêtre : <b>rien n’est enregistré ici</b> pour éviter d’écraser l’autre fenêtre. <button class="btn sec" data-a="reload">Recharger les données</button> <button class="btn del" data-a="force">Écraser avec cette fenêtre</button>');
     } else {
@@ -440,7 +507,7 @@ function vRang() {
   const P = R.filter(x => x.a != null).slice(0, 3);
   const medal = ['🥇', '🥈', '🥉'];
   const podium = P.length ? `<div class="podium np">${[1, 0, 2].filter(i => P[i]).map(i => `<div class="pod p${i + 1}" style="--d:${(2 - i) * 180}ms"><div class="medal">${medal[i]}</div><div class="pn" title="${esc(P[i].s.nom)}">${esc(P[i].s.nom)}</div><div class="pa">${f(P[i].a)}</div><div class="blk" style="--h:${[130, 96, 70][i]}px;--d:${(2 - i) * 180}ms">${P[i].r}</div></div>`).join('')}</div>` : '';
-  return sel(printBtn(`<button class="btn sec" data-a="dlrx">⬇️ Excel</button><button class="btn sec" data-a="dlrc">⬇️ CSV</button><button class="btn sec" data-a="fx">🎉</button>`)) + header2() + podium +
+  return sel(printBtn(`<button class="btn pri" data-a="pdfc">📄 PDF</button><button class="btn sec" data-a="dlrx">⬇️ Excel</button><button class="btn sec" data-a="dlrc">⬇️ CSV</button><button class="btn sec" data-a="fx">🎉</button>`)) + header2() + podium +
     `<div class="scroll"><table class="rows"><thead><tr><th>Rang</th><th>Élève</th><th>Moyenne</th><th>Mention</th></tr></thead><tbody>${R.map((x, i) => `<tr style="--i:${i}"><td class="b">${rk(x.r)}</td><td>${esc(x.s.nom)}</td><td class="b ${x.a != null ? (x.a >= S.cfg.pass ? 'ok' : 'ko') : ''}">${f(x.a)}</td><td>${x.a != null ? `<span class="tag ${x.a >= S.cfg.pass ? 'ok' : 'ko'}">${esc(mention(x.a))}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -448,7 +515,7 @@ function vGen() {
   const o = allRanked();
   if (!o.length) return '<p class="empty">Saisissez des notes pour voir le classement général.</p>';
   const cmp = S.cfg.classes.map(c => { const A = ranked(c).filter(x => x.a != null).map(x => x.a); return A.length ? [c, A.length, f(mean(A)), f(Math.max(...A)), Math.round(100 * A.filter(a => a >= S.cfg.pass).length / A.length) + ' %'] : null }).filter(Boolean);
-  return `<div class="row np">${printBtn('<button class="btn sec" data-a="dlx">⬇️ Excel</button><button class="btn sec" data-a="dlc">⬇️ CSV</button>')}</div>
+  return `<div class="row np">${printBtn('<button class="btn pri" data-a="pdfg">📄 PDF</button><button class="btn sec" data-a="dlx">⬇️ Excel</button><button class="btn sec" data-a="dlc">⬇️ CSV</button>')}</div>
     <h2 style="margin-top:0">${esc(curExam().name)} : classement général</h2>
     <div class="scroll"><table class="rows"><thead><tr><th>Rang</th><th>Élève</th><th>Classe</th><th>Rang en classe</th><th>Moyenne</th><th>Mention</th></tr></thead><tbody>${o.map((x, i) => `<tr style="--i:${i}"><td class="b">${x.g}</td><td>${esc(x.s.nom)}</td><td>${esc(x.c)}</td><td>${x.r}</td><td class="b ${x.a >= S.cfg.pass ? 'ok' : 'ko'}">${f(x.a)}</td><td><span class="tag ${x.a >= S.cfg.pass ? 'ok' : 'ko'}">${esc(mention(x.a))}</span></td></tr>`).join('')}</tbody></table></div>
     <h2>Comparaison des classes</h2>${tb(['Classe', 'Notés', 'Moyenne', 'Meilleure', 'Admis'], cmp, 'rows')}`;
@@ -553,7 +620,7 @@ function vDoc() {
   const R = ranked(UI.cls);
   if (!R.length) return sel() + none;
   const A = R.filter(x => x.a != null), ad = A.filter(x => x.a >= S.cfg.pass), sb = subs(UI.cls);
-  const tools = `<label class="sel">Document <select data-a="doc">${[['admis', 'Admis et ajournés'], ['pv', 'Procès-verbal'], ['releve', 'Relevé de notes'], ['rel1', 'Relevés individuels']].map(([k, l]) => `<option value="${k}" ${k === UI.docT ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${printBtn('<button class="btn sec" data-a="dldx">⬇️ Excel</button><button class="btn sec" data-a="dldc">⬇️ CSV</button>')}`;
+  const tools = `<label class="sel">Document <select data-a="doc">${[['admis', 'Admis et ajournés'], ['pv', 'Procès-verbal'], ['releve', 'Relevé de notes'], ['rel1', 'Relevés individuels']].map(([k, l]) => `<option value="${k}" ${k === UI.docT ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${printBtn('<button class="btn pri" data-a="pdfd">📄 PDF</button><button class="btn sec" data-a="dldx">⬇️ Excel</button><button class="btn sec" data-a="dldc">⬇️ CSV</button>')}`;
   const line = x => [x.r || '–', x.s.nom, f(x.a), mention(x.a)], H = ['Rang', 'Élève', 'Moyenne', 'Mention'];
   let b;
   if (UI.docT === 'rel1') b = R.map(x => `<section class="bul"><div class="top"><div><h3>${esc(S.cfg.school)}</h3><div>${esc(curExam().name)} · ${esc(S.cfg.year)}</div></div><div style="text-align:right"><h3>Relevé de notes</h3><div>${esc(x.s.nom)} · ${esc(UI.cls)}</div></div></div>${tb(['Matière', 'Coef.', 'Note'], sb.map(m => { const v = mk(x.s, m.n); return [m.n, m.c, v == null ? 'abs.' : f(v)] }))}<p>Moyenne générale : <b>${f(x.a)}</b> / ${S.cfg.max}</p></section>`).join('');
@@ -604,6 +671,7 @@ function vCfg() {
     <div class="row"><input id="extdir" placeholder="Ex. : E:\\Sauvegardes ExamensBlancs" aria-label="Dossier de copie externe" style="flex:1;min-width:240px"><button class="btn sec" data-a="extpick">Choisir…</button><button class="btn pri" data-a="extsave">Enregistrer</button><button class="btn sec" data-a="extnow">Copier maintenant</button></div><div id="extst" class="mut"></div>
     <label class="f" style="max-width:420px;margin-top:14px">Charger un fichier de sauvegarde (nouvelle ou ancienne version du site)<input type="file" id="bkf" accept=".json" aria-label="Fichier de sauvegarde"></label>
     <h3 style="margin-top:18px">Sauvegardes disponibles</h3><div id="bklist" class="mut">Chargement…</div></div>
+    ${ME && ME.role === 'admin' ? '<h2>Réseau et comptes</h2><div class="card" id="lanbox">Chargement…</div>' : ''}
     <h2>Historique des modifications</h2><div class="scroll"><table><tbody>${S.log.slice(0, 50).map(l => `<tr><td class="mut">${esc(l[0])}</td><td>${esc(l[1])}</td></tr>`).join('') || '<tr><td>Aucune modification enregistrée.</td></tr>'}</tbody></table></div>
     <div class="row" style="margin-top:22px"><button class="btn del" data-a="quit">⏻ Quitter l’application</button><span class="mut" id="ver"></span></div>`;
 }
@@ -615,7 +683,19 @@ async function afterCfg() {
     if ($('#ver')) $('#ver').textContent = 'Version ' + info.version + ' · Java ' + info.java;
   } catch (e) { /* ignoré */ }
   try { showExt(await (await api('/api/settings')).json()) } catch (e) { /* ignoré */ }
+  if ($('#lanbox')) { try { loadLan(await (await api('/api/lan')).json()) } catch (e) { $('#lanbox').textContent = e.message } }
   loadBackups();
+}
+function loadLan(o) {
+  const box = $('#lanbox'); if (!box) return;
+  const roleL = { admin: 'Administrateur', saisie: 'Saisie des notes', lecture: 'Lecture seule' };
+  const users = o.users || (o.enabled !== undefined ? [] : []);
+  const head = o.enabled
+    ? `<p>✅ <b>Mode réseau actif.</b> Les autres ordinateurs du même réseau ouvrent l’adresse ci-dessous dans leur navigateur :</p><p>${(o.urls || []).map(u => `<code>${esc(u)}</code>`).join(' &nbsp; ') || '<span class="mut">(adresse introuvable : vérifiez la connexion réseau)</span>'}</p>${o.local !== false ? '<div class="row"><button class="btn sec" data-a="lanoff">Désactiver le mode réseau</button></div>' : ''}`
+    : `<p>Le mode réseau permet à plusieurs ordinateurs de l’établissement (secrétariat, enseignants) de travailler sur les <b>mêmes données</b>, hébergées sur ce poste. Chaque personne a son compte ; les modifications se fusionnent automatiquement.</p><p class="mut">Au premier démarrage, Windows peut demander d’autoriser l’application dans le pare-feu : choisissez « Réseaux privés ». Ce poste doit rester allumé avec l’application ouverte.</p>${o.local !== false ? '<div class="row"><button class="btn pri" data-a="lanon">Activer le mode réseau</button></div>' : ''}`;
+  box.innerHTML = head + `<h3 style="margin-top:14px">Comptes</h3>` +
+    (users.length ? `<div class="scroll"><table><tbody>${users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(roleL[u.role] || u.role)}</td><td style="text-align:right"><button class="btn del" data-userdel="${esc(u.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun compte pour le moment.</p>') +
+    `<div class="row" style="margin-top:10px"><input id="un" placeholder="Identifiant" aria-label="Identifiant" style="min-width:150px"><select id="ur" aria-label="Rôle"><option value="saisie">Saisie des notes</option><option value="lecture">Lecture seule</option><option value="admin">Administrateur</option></select><input id="up" type="password" placeholder="Mot de passe (6 car. min.)" aria-label="Mot de passe" style="min-width:200px"><button class="btn pri" data-a="useradd">Créer / modifier</button></div><p class="mut">Pour changer un mot de passe, saisissez le même identifiant avec le nouveau mot de passe. Le poste qui héberge l’application est toujours administrateur, sans connexion.</p>`;
 }
 function showExt(o) {
   if ($('#extdir')) $('#extdir').value = o.externalDir || '';
@@ -658,10 +738,25 @@ async function sha(t) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
+function renderWho() {
+  let w = $('#who');
+  if (!w) { w = document.createElement('div'); w.id = 'who'; w.className = 'who np'; $('.top-in').appendChild(w) }
+  const ro = isRO(); document.body.classList.toggle('ro', ro);
+  if (ro) alertBar('ro', '👁 Mode lecture seule : vous pouvez consulter et exporter, mais pas modifier.', 'warn'); else alertBar('ro', '');
+  w.innerHTML = UI.login || !ME || (!ME.lan && ME.local) ? '' : ME.local
+    ? '<span class="pill ok" title="Les autres postes se connectent à ce poste">🌐 Mode réseau actif</span>'
+    : `<span class="pill">👤 ${esc(ME.user)} · ${esc({ admin: 'administrateur', saisie: 'saisie', lecture: 'lecture' }[ME.role] || ME.role)}</span><button class="btn sec" data-a="logout">Déconnexion</button>`;
+}
 function draw() {
   applyTheme(); renderHeader(); renderNav();
   const v = $('#v');
   if (UI.serverDown) { $('#tools').innerHTML = ''; v.innerHTML = `<div class="banner">${esc(UI.serverDown)}</div>`; return }
+  renderWho();
+  if (UI.login) {
+    $('#nav').innerHTML = ''; $('#tools').innerHTML = '';
+    v.innerHTML = `<div class="card lock"><div class="big">🔐</div><h2>Connexion</h2><p class="mut">Cette application est partagée sur le réseau de l’établissement. Entrez l’identifiant et le mot de passe donnés par l’administrateur.</p><div class="grid"><label class="f">Identifiant<input id="lgn" autocomplete="username"></label><label class="f">Mot de passe<input type="password" id="lgp" autocomplete="current-password"></label></div><div class="row" style="justify-content:center"><button class="btn pri" data-a="login">Se connecter</button></div><p class="err" id="lge" style="text-align:center"></p></div>`;
+    const lg = $('#lgn'); if (lg) lg.focus(); return;
+  }
   if (S.cfg.lock && !UI.unlocked) {
     $('#nav').innerHTML = ''; $('#tools').innerHTML = '';
     v.innerHTML = `<div class="card lock"><div class="big">🔒</div><h2>Accès protégé</h2><div class="row" style="justify-content:center"><input type="password" id="pw" placeholder="Code d’accès" aria-label="Code d’accès"><button class="btn pri" data-a="unlock">Ouvrir</button></div><p id="pwe" class="ko"></p></div>`;
@@ -697,6 +792,46 @@ async function dlTable(fmt, rows, base) {
       saveBlob(nm + '.xlsx', await r.blob());
     }
   } catch (e) { toast('Export impossible : ' + e.message, 'err') }
+}
+// ---------- PDF (classements et documents) : mise en page faite par le serveur Java
+const fileName = base => (base + '-' + curExam().name).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w\-]+/g, '-');
+async function dlPdf(spec, base) {
+  try {
+    const r = await api('/api/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ school: S.cfg.school, logo: S.cfg.logo || '', pass: S.cfg.pass, max: S.cfg.max, head: S.cfg.head || '', sign: true, toned: true }, spec)) });
+    saveBlob(fileName(base) + '.pdf', await r.blob());
+  } catch (e) { toast('PDF impossible : ' + e.message, 'err') }
+}
+const rankStats = A => {
+  if (!A.length) return [];
+  const ad = A.filter(a => a >= S.cfg.pass).length;
+  return [['Élèves classés', String(A.length)], ['Moyenne', f(mean(A))], ['Meilleure moyenne', f(Math.max(...A))], ['Admis', ad + ' (' + Math.round(100 * ad / A.length) + ' %)']];
+};
+const podiumOf = L => L.slice(0, 3).map(x => ({ n: x.s.nom, a: f(x.a), v: x.a, r: String(x.r ?? x.g) }));
+function pdfClass() {
+  const L = ranked(UI.cls).filter(x => x.a != null);
+  if (!L.length) { toast('Aucune moyenne à exporter', 'warn'); return }
+  dlPdf({ title: 'Classement de la classe', subtitle: curExam().name + ' · ' + UI.cls + ' · ' + S.cfg.year,
+    columns: [{ h: 'Rang', w: .8, a: 'c' }, { h: 'Élève', w: 4, a: 'l', b: true }, { h: 'Moyenne /' + S.cfg.max, w: 2.4, a: 'r' }, { h: 'Mention', w: 2, a: 'c' }],
+    rows: L.map(x => [String(x.r), x.s.nom, f(x.a), mention(x.a)]), vals: L.map(x => x.a), barCol: 2, pillCol: 3, medals: true,
+    stats: rankStats(L.map(x => x.a)), podium: podiumOf(L) }, 'classement-' + UI.cls);
+}
+function pdfGeneral() {
+  const L = allRanked();
+  if (!L.length) { toast('Aucune moyenne à exporter', 'warn'); return }
+  dlPdf({ title: 'Classement général', subtitle: curExam().name + ' · toutes les classes · ' + S.cfg.year,
+    columns: [{ h: 'Rang', w: .8, a: 'c' }, { h: 'Élève', w: 3.6, a: 'l', b: true }, { h: 'Classe', w: 1.4, a: 'c' }, { h: 'Rang cl.', w: 1.4, a: 'c' }, { h: 'Moyenne /' + S.cfg.max, w: 2.4, a: 'r' }, { h: 'Mention', w: 1.9, a: 'c' }],
+    rows: L.map(x => [String(x.g), x.s.nom, x.c, String(x.r), f(x.a), mention(x.a)]), vals: L.map(x => x.a), barCol: 4, pillCol: 5, medals: true,
+    stats: rankStats(L.map(x => x.a)), podium: L.slice(0, 3).map(x => ({ n: x.s.nom + ' (' + x.c + ')', a: f(x.a), v: x.a, r: String(x.g) })) }, 'classement-general');
+}
+function pdfDoc() {
+  const rows = docRows(); if (rows.length < 2) { toast('Aucune donnée à exporter', 'warn'); return }
+  const head = rows[0], body = rows.slice(1), rank = UI.docT === 'admis' || UI.docT === 'pv';
+  const title = { admis: 'Admis et ajournés', pv: 'Procès-verbal des délibérations', releve: 'Relevé de notes', rel1: 'Relevé de notes' }[UI.docT];
+  const A = body.filter(r => typeof r[2] === 'number').map(r => r[2]);
+  dlPdf({ title, subtitle: curExam().name + ' · ' + UI.cls + ' · ' + S.cfg.year,
+    columns: head.map((h, i) => ({ h, w: rank ? [.8, 4, 2.4, 2][i] : (i === 0 ? 2.2 : 1.15), a: rank ? ['c', 'l', 'r', 'c'][i] : (i === 0 ? 'l' : 'c'), b: rank ? i === 1 : i === 0 })),
+    rows: body.map(r => r.map(v => typeof v === 'number' ? f(v) : String(v ?? ''))), vals: rank ? body.map(r => typeof r[2] === 'number' ? r[2] : null) : [],
+    barCol: rank ? 2 : -1, pillCol: rank ? 3 : -1, toned: rank, stats: rank ? rankStats(A) : [] }, UI.docT + '-' + UI.cls);
 }
 async function dlBul() {
   const R = ranked(UI.cls); if (!R.length) return;
@@ -859,15 +994,42 @@ document.addEventListener('click', async e => {
     const s = byId(d.del); if (!s || !confirm('Supprimer l’élève « ' + s.nom + ' » et toutes ses notes ?')) return;
     snap('suppression de ' + s.nom); logit('Élève supprimé : ' + s.nom); S.students = S.students.filter(x => x.id !== d.del); save(); draw(); toastUndo('Élève supprimé : ' + s.nom); return;
   }
+  if (d.userdel) {
+    if (!confirm('Supprimer le compte « ' + d.userdel + ' » ?')) return;
+    try { loadLan(await (await api('/api/users/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.userdel }) })).json()) } catch (x) { toast(x.message, 'err') }
+    return;
+  }
   if (d.restore) {
     if (!confirm('Restaurer « ' + d.restore + ' » ? Les données actuelles seront d’abord sauvegardées.')) return;
-    try { const r = await api('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.restore }) }); S = migrate(await r.json()); UI.unlocked = false; draw(); toast('Sauvegarde restaurée', 'good') }
+    try { const r = await api('/api/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: d.restore }) }); S = migrate(await r.json()); REV = +r.headers.get('X-Rev') || REV; BASE = clone(S); UI.unlocked = false; draw(); toast('Sauvegarde restaurée', 'good') }
     catch (x) { toast(x.message, 'err') }
     return;
   }
   switch (d.a) {
     case 'print': print(); break;
     case 'reload': location.reload(); break;
+    case 'login':
+      try {
+        await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#lgn').value, password: $('#lgp').value }) });
+        UI.login = false; await boot();
+      } catch (x) { const el = $('#lge'); if (el) el.textContent = x.message; const pw = $('#lgp'); if (pw) pw.select() }
+      break;
+    case 'logout':
+      try { await flush(); await api('/api/logout', { method: 'POST' }) } catch (x) { /* ignoré */ }
+      ME = null; UI.login = true; draw(); break;
+    case 'lanon': case 'lanoff':
+      try {
+        const r = await (await api('/api/lan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: d.a === 'lanon' }) })).json();
+        ME.lan = r.enabled; toast(r.enabled ? 'Mode réseau activé' : 'Mode réseau désactivé', 'good');
+        setTimeout(() => { draw() }, 1200);
+      } catch (x) { toast(x.message, 'err') }
+      break;
+    case 'useradd':
+      try {
+        const r = await (await api('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#un').value, role: $('#ur').value, password: $('#up').value }) })).json();
+        toast('Compte enregistré', 'good'); loadLan(r);
+      } catch (x) { toast(x.message, 'err') }
+      break;
     case 'force': conflict = false; REV = null; dirty = true; alertBar('conflict', ''); flush(); break;
     case 'dismissbar': alertBar('', ''); break;
     case 'extpick':
@@ -884,6 +1046,9 @@ document.addEventListener('click', async e => {
     case 'fx': confetti(); break;
     case 'close-profile': UI.editId = ''; draw(); break;
     case 'subquick': UI.subSel = d.subject || ''; draw(); break;
+    case 'pdfc': pdfClass(); break;
+    case 'pdfg': pdfGeneral(); break;
+    case 'pdfd': pdfDoc(); break;
     case 'dlrx': dlTable('xlsx', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dlrc': dlTable('csv', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dlx': dlTable('xlsx', genRows(), 'classement-general'); break;
@@ -1054,16 +1219,19 @@ function validateState(st) {
 
 // ============================================================ démarrage
 async function boot() {
-  S = defaultState(); applyTheme();
+  S = defaultState(); BASE = clone(S); applyTheme();
   let recovered = null;
   try {
+    ME = await (await fetch('/api/whoami')).json();
+    if (ME.lan && !ME.role) { UI.login = true; draw(); return }
     const r = await fetch('/api/state', { headers: { 'X-App': 'examens' } });
+    if (r.status === 401) { UI.login = true; draw(); return }
     REV = +r.headers.get('X-Rev') || null; recovered = r.headers.get('X-Recovered');
     if (r.status === 200) {
       const j = await r.json();
       // Ancien format : sauvegarde de sécurité avant la migration.
       if (j && j.v !== 2 && j.cfg) { try { await api('/api/backups/create', { method: 'POST' }) } catch (e) { /* ignoré */ } }
-      S = migrate(j);
+      S = migrate(j); BASE = clone(S);
       const fx = validateState(S);
       if (fx.length) { save(); setTimeout(() => toast('Contrôle des données : ' + fx.join(', '), 'warn'), 600) }
     }
@@ -1084,3 +1252,5 @@ boot();
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target.tagName || ''))) { e.preventDefault(); undo() }
 });
+
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'lgp') { const b = document.querySelector('[data-a=login]'); if (b) b.click() } });

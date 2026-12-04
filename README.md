@@ -8,7 +8,7 @@ Application de bureau : notes, classements, statistiques, bulletins, documents, 
 `jpackage` ne sait créer un .exe que **depuis Windows**. Deux options :
 
 1. **Sur un PC Windows** : installez un [JDK 21](https://adoptium.net) et [WiX 3.14](https://github.com/wixtoolset/wix3/releases), puis double-cliquez sur `build.bat`
-   → `dist\Examens Blancs-1.0.0.exe` (installation sans droits administrateur, raccourci bureau + menu Démarrer).
+   → `dist\Examens Blancs-1.2.0.exe` (installation sans droits administrateur, raccourci bureau + menu Démarrer).
    Sans WiX, `build.bat` produit une version portable (`dist\ExamensBlancs-portable.zip`).
 2. **Sans rien installer** : poussez ce dossier sur GitHub, onglet *Actions* → « Installeur Windows » → *Run workflow*. L'installeur est téléchargeable dans les artefacts.
 
@@ -26,3 +26,8 @@ Application de bureau : notes, classements, statistiques, bulletins, documents, 
 java -jar build/input/examens-blancs.jar --headless --port=8765  # serveur seul
 ```
 Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
+
+## Nouveautés 1.2
+
+- **PDF professionnels** : boutons « 📄 PDF » sur le classement de la classe, le classement général et les documents (admis, procès-verbal, relevé de notes). Bandeau en dégradé avec le logo, cartes de statistiques, podium, barres de moyenne, pastilles de mention, tableaux larges en paysage, pagination.
+- **Mode réseau** (Paramètres → Réseau et comptes) : plusieurs ordinateurs de l'établissement travaillent sur les mêmes données hébergées sur un poste. Comptes avec rôles (administrateur, saisie, lecture seule), mots de passe hachés (PBKDF2), fusion automatique des modifications simultanées, mise à jour toutes les 8 secondes.

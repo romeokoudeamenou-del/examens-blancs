@@ -48,6 +48,39 @@ try:
     ext = os.path.join(data, 'ext')
     check('dossier externe défini', call('/api/settings', 'PUT', json.dumps({'externalDir': ext}))[0] == 200)
     check('copie externe', call('/api/backups/external', 'POST')[0] == 200 and any(f.endswith('.json') for f in os.listdir(ext)))
+    pdf = json.dumps({'school': 'Test', 'title': 'Classement', 'subtitle': 'x', 'columns': [{'h': 'Rang', 'w': 1, 'a': 'c'}, {'h': 'Élève', 'w': 4, 'a': 'l'}], 'rows': [['1', 'Awa Éric']], 'vals': [15], 'medals': True, 'stats': [['A', '1']], 'podium': [{'n': 'Awa', 'a': '15', 'v': 15, 'r': '1'}]})
+    s, x, h = call('/api/export/pdf', 'POST', pdf, {'Content-Type': 'application/json'}); check('export PDF', s == 200 and x[:5] == b'%PDF-' and x.rstrip().endswith(b'%%EOF'))
+    # --- mode réseau : comptes et rôles (client distant simulé via l'adresse du poste)
+    s, b, _ = call('/api/lan', 'POST', json.dumps({'enabled': True})); lan = json.loads(b); check('mode réseau activé', s == 200 and lan['enabled'])
+    time.sleep(1.5)
+    check('compte « saisie »', call('/api/users', 'POST', json.dumps({'name': 'prof1', 'role': 'saisie', 'password': 'secret1'}))[0] == 200)
+    check('compte « lecture »', call('/api/users', 'POST', json.dumps({'name': 'dir1', 'role': 'lecture', 'password': 'secret2'}))[0] == 200)
+    check('mot de passe trop court refusé', call('/api/users', 'POST', json.dumps({'name': 'x1', 'role': 'saisie', 'password': '123'}))[0] == 400)
+    urls = json.loads(call('/api/lan')[1])['urls']
+    if urls:
+        rb = urls[0].rstrip('/')
+        def rc(path, method='GET', body=None, cookie=None):
+            h = {'X-App': 'examens', 'Content-Type': 'application/json'}
+            if cookie: h['Cookie'] = cookie
+            rq = urllib.request.Request(rb + path, data=body.encode() if body else None, method=method, headers=h)
+            try:
+                with urllib.request.urlopen(rq, timeout=10) as r: return r.status, r.read(), r.headers
+            except urllib.error.HTTPError as e: return e.code, e.read(), e.headers
+        check('distant sans connexion : 401', rc('/api/state')[0] == 401)
+        check('mauvais mot de passe : 400', rc('/api/login', 'POST', json.dumps({'name': 'prof1', 'password': 'faux'}))[0] == 400)
+        s, _, h = rc('/api/login', 'POST', json.dumps({'name': 'prof1', 'password': 'secret1'})); ck = (h.get('Set-Cookie') or '').split(';')[0]
+        check('connexion « saisie »', s == 200 and ck.startswith('eb_session='))
+        check('saisie : lecture état', rc('/api/state', cookie=ck)[0] == 200)
+        check('saisie : écriture état', rc('/api/state', 'PUT', json.dumps(st), ck)[0] in (200, 409))
+        check('saisie : sauvegardes interdites (403)', rc('/api/backups', cookie=ck)[0] == 403)
+        check('saisie : arrêt interdit (403)', rc('/api/quit', 'POST', '{}', ck)[0] == 403)
+        s, _, h = rc('/api/login', 'POST', json.dumps({'name': 'dir1', 'password': 'secret2'})); ck2 = (h.get('Set-Cookie') or '').split(';')[0]
+        check('lecture : écriture refusée (403)', rc('/api/state', 'PUT', json.dumps(st), ck2)[0] == 403)
+        check('lecture : lecture ok', rc('/api/state', cookie=ck2)[0] == 200)
+        check('suppression de compte', call('/api/users/delete', 'POST', json.dumps({'name': 'prof1'}))[0] == 200 and rc('/api/state', cookie=ck)[0] == 401)
+    else: print('(aucune adresse réseau : tests distants ignorés)')
+    check('mode réseau désactivé', call('/api/lan', 'POST', json.dumps({'enabled': False}))[0] == 200)
+    time.sleep(1.5)
     check('journal client', call('/api/log', 'POST', 'test')[0] == 200)
     rows = json.dumps({'sheet': 'T', 'rows': [['Nom', 'Classe'], ['Awa', '3e A']]})
     s, x, _ = call('/api/export/xlsx', 'POST', rows, {'Content-Type': 'application/json'}); check('export xlsx (zip)', s == 200 and x[:2] == b'PK')

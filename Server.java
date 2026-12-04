@@ -22,18 +22,42 @@ public final class Server {
         "html", "text/html; charset=utf-8", "css", "text/css; charset=utf-8", "js", "text/javascript; charset=utf-8",
         "json", "application/json; charset=utf-8", "png", "image/png", "svg", "image/svg+xml", "ico", "image/x-icon");
 
-    private final HttpServer http;
+    private HttpServer http;
+    private final Auth auth;
     private final Store store;
     private final Runnable onQuit;
     private final int port;
 
-    public Server(Store store, int requestedPort, Runnable onQuit) throws IOException {
+    public Server(Store store, int requestedPort, Runnable onQuit, Auth auth) throws IOException {
         this.store = store;
         this.onQuit = onQuit;
-        this.http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), requestedPort), 0);
+        this.auth = auth;
+        this.http = create(requestedPort);
         this.port = http.getAddress().getPort();
-        http.setExecutor(Executors.newCachedThreadPool(r -> { Thread t = new Thread(r, "http"); t.setDaemon(true); return t; }));
-        http.createContext("/", this::wrap);
+    }
+
+    private HttpServer create(int p) throws IOException {
+        InetAddress addr = auth.lan() ? new InetSocketAddress(p).getAddress() : InetAddress.getLoopbackAddress();
+        HttpServer h = HttpServer.create(new InetSocketAddress(addr, p), 0);
+        h.setExecutor(Executors.newCachedThreadPool(r -> { Thread t = new Thread(r, "http"); t.setDaemon(true); return t; }));
+        h.createContext("/", this::wrap);
+        return h;
+    }
+
+    /** Réécoute sur la bonne interface après l'activation ou la désactivation du mode réseau. */
+    private void rebind() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(400);
+                synchronized (this) { http.stop(0); http = create(port); http.start(); }
+                Log.info("Serveur relancé (mode réseau : " + auth.lan() + ")");
+            } catch (Exception e) { Log.error("Relance du serveur impossible", e); }
+        }, "rebind").start();
+    }
+
+    private record Who(String name, String role, boolean local) {
+        boolean admin() { return role.equals("admin"); }
+        boolean write() { return !role.equals("lecture"); }
     }
 
     public int port() { return port; }
@@ -53,9 +77,14 @@ public final class Server {
                 if (!read && !"examens".equals(ex.getRequestHeaders().getFirst("X-App"))) {
                     sendJson(ex, 403, Map.of("error", "Requête refusée")); return;
                 }
-                api(ex, path, m);
+                Who who = who(ex);
+                boolean open = path.equals("/api/ping") || path.equals("/api/login") || path.equals("/api/whoami");
+                if (who == null && !open) { sendJson(ex, 401, Map.of("error", "Connexion requise", "login", true)); return; }
+                api(ex, path, m, who);
             } else if (read) staticFile(ex, path);
             else sendJson(ex, 405, Map.of("error", "Méthode non autorisée"));
+        } catch (SecurityException e) {
+            sendJson(ex, 403, Map.of("error", e.getMessage()));
         } catch (Store.Conflict e) {
             sendJson(ex, 409, Map.of("error", e.getMessage(), "conflict", true));
         } catch (IllegalArgumentException e) {
@@ -72,12 +101,78 @@ public final class Server {
     private boolean hostOk(HttpExchange ex) {
         String h = ex.getRequestHeaders().getFirst("Host");
         if (h == null) return false;
+        if (!ex.getRemoteAddress().getAddress().isLoopbackAddress()) return auth.lan() && h.endsWith(":" + port);
         return h.equalsIgnoreCase("localhost:" + port) || h.equals("127.0.0.1:" + port) || h.equals("[::1]:" + port);
     }
 
+    private static String cookie(HttpExchange ex) {
+        String c = ex.getRequestHeaders().getFirst("Cookie");
+        if (c == null) return null;
+        for (String part : c.split(";")) { String t = part.trim(); if (t.startsWith("eb_session=")) return t.substring(11); }
+        return null;
+    }
+
+    /** Poste local : administrateur d'office. Poste distant : compte connecté (mode réseau uniquement). */
+    private Who who(HttpExchange ex) {
+        if (ex.getRemoteAddress().getAddress().isLoopbackAddress()) return new Who("Poste principal", "admin", true);
+        if (!auth.lan()) return null;
+        Auth.Session s = auth.session(cookie(ex));
+        return s == null ? null : new Who(s.name(), s.role(), false);
+    }
+
+    private static void need(boolean ok) { if (!ok) throw new SecurityException("Droits insuffisants pour cette action"); }
+
     @SuppressWarnings("unchecked")
-    private void api(HttpExchange ex, String path, String m) throws IOException {
+    private void api(HttpExchange ex, String path, String m, Who who) throws IOException {
+        boolean adminOnly = Set.of("/api/backups", "/api/backups/create", "/api/backups/restore", "/api/settings", "/api/backups/external", "/api/lan", "/api/users", "/api/users/delete").contains(path);
+        if (adminOnly) need(who.admin());
+        if (Set.of("/api/quit", "/api/open-data-dir", "/api/pick-dir").contains(path)) need(who.local());
         switch (path) {
+            case "/api/whoami" -> {
+                Map<String, Object> o = new LinkedHashMap<>();
+                o.put("user", who == null ? null : who.name()); o.put("role", who == null ? null : who.role());
+                o.put("local", who != null && who.local()); o.put("lan", auth.lan());
+                sendJson(ex, 200, o);
+            }
+            case "/api/login" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                if (!(o instanceof Map<?, ?> mm)) throw new IllegalArgumentException("Requête invalide");
+                if (!auth.lan()) throw new IllegalArgumentException("Le mode réseau n'est pas activé");
+                String token = auth.login(str(mm.get("name")), str(mm.get("password")), ex.getRemoteAddress().getAddress().getHostAddress());
+                ex.getResponseHeaders().add("Set-Cookie", "eb_session=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200");
+                Auth.Session s = auth.session(token);
+                sendJson(ex, 200, Map.of("ok", true, "name", s.name(), "role", s.role()));
+            }
+            case "/api/logout" -> {
+                auth.logout(cookie(ex));
+                ex.getResponseHeaders().add("Set-Cookie", "eb_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+                sendJson(ex, 200, Map.of("ok", true));
+            }
+            case "/api/rev" -> sendJson(ex, 200, Map.of("rev", store.rev()));
+            case "/api/lan" -> {
+                if (m.equals("POST") || m.equals("PUT")) {
+                    need(who.local());
+                    Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                    boolean on = o instanceof Map<?, ?> mm && Boolean.TRUE.equals(mm.get("enabled"));
+                    if (on != auth.lan()) { auth.setLan(on); rebind(); }
+                }
+                Map<String, Object> o = new LinkedHashMap<>();
+                List<String> urls = new ArrayList<>();
+                if (auth.lan()) for (String a : Auth.addresses()) urls.add("http://" + a + ":" + port + "/");
+                o.put("enabled", auth.lan()); o.put("urls", urls); o.put("users", auth.list()); o.put("local", who.local());
+                sendJson(ex, 200, o);
+            }
+            case "/api/users" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                if (!(o instanceof Map<?, ?> mm)) throw new IllegalArgumentException("Requête invalide");
+                auth.put(str(mm.get("name")), str(mm.get("role")), mm.get("password") == null ? null : mm.get("password").toString());
+                sendJson(ex, 200, Map.of("users", auth.list()));
+            }
+            case "/api/users/delete" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                auth.delete(o instanceof Map<?, ?> mm ? str(mm.get("name")) : "");
+                sendJson(ex, 200, Map.of("users", auth.list()));
+            }
             case "/api/ping" -> sendJson(ex, 200, Map.of("ok", true, "app", "examens-blancs", "version", Main.VERSION));
             case "/api/info" -> {
                 Map<String, Object> o = new LinkedHashMap<>();
@@ -97,6 +192,7 @@ public final class Server {
                     if (s == null) { ex.sendResponseHeaders(204, -1); return; }
                     send(ex, 200, MIME.get("json"), s.getBytes(StandardCharsets.UTF_8));
                 } else if (m.equals("PUT") || m.equals("POST")) {
+                    need(who.write());
                     String br = ex.getRequestHeaders().getFirst("X-Base-Rev");
                     Long base = null;
                     try { if (br != null) base = Long.parseLong(br.trim()); } catch (NumberFormatException ignored) { }
@@ -151,6 +247,11 @@ public final class Server {
                 byte[] x = Xlsx.write(mm.get("sheet") == null ? null : mm.get("sheet").toString(), table);
                 send(ex, 200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", x);
             }
+            case "/api/export/pdf" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                if (!(o instanceof Map<?, ?> mm) || !(mm.get("rows") instanceof List<?>)) throw new IllegalArgumentException("Données d'export invalides");
+                send(ex, 200, "application/pdf", Pdf.render(mm));
+            }
             case "/api/import" -> {
                 String fn = ex.getRequestHeaders().getFirst("X-Filename");
                 fn = fn == null ? "" : URLDecoder.decode(fn, StandardCharsets.UTF_8);
@@ -189,6 +290,8 @@ public final class Server {
     }
 
     // ------------------------------------------------------------------ utilitaires
+
+    private static String str(Object o) { return o == null ? null : o.toString(); }
 
     private static byte[] body(HttpExchange ex) throws IOException {
         byte[] b = ex.getRequestBody().readNBytes(MAX_BODY + 1);
