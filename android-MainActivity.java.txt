@@ -1,0 +1,294 @@
+package app.examens.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.text.InputType;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+
+/**
+ * Examens Blancs (mobile) : coque Android qui affiche l'application hébergée sur le PC de l'établissement.
+ * Les données restent sur le PC ; l'application ne contient aucune note.
+ */
+public class MainActivity extends Activity {
+    private static final String PREFS = "examens", KEY_URL = "url";
+    private static final int FILE_REQ = 41;
+
+    private FrameLayout root;
+    private WebView web;
+    private LinearLayout setup;
+    private EditText addr;
+    private TextView msg;
+    private ValueCallback<Uri[]> fileCallback;
+    private String serverUrl = "";
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().setStatusBarColor(0xFF12263F);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFFF3F5FC);
+        setContentView(root);
+
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setBuiltInZoomControls(false);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                Uri base = Uri.parse(serverUrl);
+                if (u.getHost() != null && u.getHost().equals(base.getHost())) return false;
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame()) showSetup("Impossible de joindre le serveur (" + e.getDescription() + "). Vérifiez votre connexion Internet et l'adresse du serveur.");
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = cb;
+                try {
+                    startActivityForResult(p.createIntent(), FILE_REQ);
+                } catch (Exception e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onJsAlert(WebView v, String url, String message, final JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(message).setCancelable(false)
+                    .setPositiveButton("OK", (d, w) -> r.confirm()).show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView v, String url, String message, final JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(message).setCancelable(false)
+                    .setPositiveButton("OK", (d, w) -> r.confirm())
+                    .setNegativeButton("Annuler", (d, w) -> r.cancel()).show();
+                return true;
+            }
+        });
+
+        buildSetup();
+        serverUrl = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_URL, "");
+        if (serverUrl.isEmpty()) serverUrl = builtInUrl();
+        if (serverUrl.isEmpty()) showSetup("");
+        else { addr.setText(serverUrl); hideSetup(); web.loadUrl(serverUrl); }
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void buildSetup() {
+        setup = new LinearLayout(this);
+        setup.setOrientation(LinearLayout.VERTICAL);
+        setup.setGravity(Gravity.CENTER_HORIZONTAL);
+        setup.setPadding(dp(24), dp(48), dp(24), dp(24));
+        setup.setBackgroundColor(0xFFF3F5FC);
+
+        TextView title = new TextView(this);
+        title.setText("Examens Blancs");
+        title.setTextSize(26);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(0xFF12263F);
+        setup.addView(title);
+
+        TextView help = new TextView(this);
+        help.setText("Entrez l'adresse du serveur de l'établissement, donnée par l'administrateur (par exemple notes.monecole.org). Une connexion Internet est nécessaire.");
+        help.setTextSize(15);
+        help.setTextColor(0xFF5D6A89);
+        help.setPadding(0, dp(12), 0, dp(16));
+        setup.addView(help);
+
+        addr = new EditText(this);
+        addr.setHint("notes.monecole.org");
+        addr.setSingleLine(true);
+        addr.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        addr.setImeOptions(EditorInfo.IME_ACTION_GO);
+        addr.setOnEditorActionListener((v, a, e) -> { connect(); return true; });
+        setup.addView(addr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button go = new Button(this);
+        go.setText("Se connecter");
+        go.setOnClickListener(v -> connect());
+        setup.addView(go, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        msg = new TextView(this);
+        msg.setTextSize(14);
+        msg.setTextColor(0xFFB91C1C);
+        msg.setPadding(0, dp(14), 0, 0);
+        setup.addView(msg);
+
+        root.addView(setup, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void showSetup(String message) {
+        msg.setText(message);
+        setup.setVisibility(View.VISIBLE);
+    }
+
+    private void hideSetup() { setup.setVisibility(View.GONE); }
+
+    /** Adresse saisie → URL complète : adresse IP = http + port 8765 ; nom de domaine = https. */
+    private static String normalize(String in) {
+        String u = in.trim();
+        if (u.isEmpty()) return "";
+        String scheme = null, rest = u;
+        int k = u.indexOf("://");
+        if (k >= 0) { scheme = u.substring(0, k); rest = u.substring(k + 3); }
+        int slash = rest.indexOf('/');
+        String host = slash >= 0 ? rest.substring(0, slash) : rest;
+        String path = slash >= 0 ? rest.substring(slash) : "/";
+        boolean ip = host.matches("[0-9.]+(:[0-9]+)?");
+        if (scheme == null) scheme = ip ? "http" : "https";
+        if (ip && !host.contains(":")) host += ":8765";
+        if (!path.endsWith("/")) path += "/";
+        return scheme + "://" + host + path;
+    }
+
+    /** Adresse du serveur intégrée à l'application au moment de sa fabrication (fichier server_url.txt), si elle existe. */
+    private String builtInUrl() {
+        try (InputStream in = getAssets().open("server_url.txt");
+             BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"))) {
+            String l = r.readLine();
+            return l == null ? "" : normalize(l);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void connect() {
+        String u = normalize(addr.getText().toString());
+        if (u.isEmpty()) { msg.setText("Saisissez l'adresse du PC."); return; }
+        serverUrl = u;
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_URL, u).apply();
+        msg.setText("");
+        addr.setText(u);
+        hideSetup();
+        web.loadUrl(u);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (setup.getVisibility() == View.VISIBLE && !serverUrl.isEmpty()) { hideSetup(); return; }
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        if (req == FILE_REQ && fileCallback != null) {
+            Uri[] r = null;
+            if (res == RESULT_OK && data != null) r = WebChromeClient.FileChooserParams.parseResult(res, data);
+            fileCallback.onReceiveValue(r);
+            fileCallback = null;
+            return;
+        }
+        super.onActivityResult(req, res, data);
+    }
+
+    /** Pont appelé par la page web (window.AndroidApp). */
+    public class Bridge {
+        @JavascriptInterface
+        public void changeServer() {
+            runOnUiThread(() -> { addr.setText(serverUrl); showSetup(""); });
+        }
+
+        @JavascriptInterface
+        public void saveFile(final String name, final String mime, final String base64) {
+            final byte[] data;
+            try { data = Base64.decode(base64, Base64.DEFAULT); }
+            catch (Exception e) { toast("Fichier illisible"); return; }
+            runOnUiThread(() -> store(name, mime, data));
+        }
+    }
+
+    private void toast(final String t) { runOnUiThread(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show()); }
+
+    private void store(String name, String mime, byte[] data) {
+        try {
+            Uri open = null;
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) throw new Exception("insertion impossible");
+                try (OutputStream o = getContentResolver().openOutputStream(uri)) { o.write(data); }
+                open = uri;
+                Toast.makeText(this, "Enregistré dans Téléchargements : " + name, Toast.LENGTH_LONG).show();
+            } else {
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null) throw new Exception("stockage indisponible");
+                File f = new File(dir, name);
+                try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+                Toast.makeText(this, "Enregistré : " + f.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            }
+            if (open != null) {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(open, mime);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) { /* aucune application pour ouvrir ce type : le fichier reste dans Téléchargements */ }
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Enregistrement impossible : " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+}

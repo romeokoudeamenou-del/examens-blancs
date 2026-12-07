@@ -107,6 +107,15 @@ public final class Store {
     /** Valide puis écrit le JSON. Une sauvegarde automatique est faite si la dernière date de plus de 30 min. */
     public synchronized long write(String json) throws IOException { return write(json, null); }
 
+    /** Lit l'état complet, le transforme (droits limités d'un utilisateur) puis l'écrit, le tout de façon atomique. */
+    @SuppressWarnings("unchecked")
+    public synchronized long writeMerged(java.util.function.Function<Map<String, Object>, Map<String, Object>> fn, Long baseRev) throws IOException {
+        if (baseRev != null && baseRev != rev) throw new Conflict();
+        String cur = read();
+        Map<String, Object> st = cur == null ? new LinkedHashMap<>() : (Map<String, Object>) Json.parse(cur);
+        return write(Json.stringify(fn.apply(st)), null);
+    }
+
     public synchronized long write(String json, Long baseRev) throws IOException {
         Object parsed = Json.parse(json);
         if (!(parsed instanceof Map)) throw new IllegalArgumentException("Les données doivent être un objet JSON");

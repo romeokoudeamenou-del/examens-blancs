@@ -16,7 +16,7 @@ import java.time.Duration;
  * Options : --no-browser (ne pas ouvrir la fenêtre), --headless (aucune interface Java), --port=N, --data=DOSSIER
  */
 public final class Main {
-    public static final String VERSION = "1.2.0";
+    public static final String VERSION = "1.5.7";
     private static final int DEFAULT_PORT = 8765;
 
     private static Server server;
@@ -25,25 +25,32 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         boolean noBrowser = false, headlessFlag = false;
+        boolean cloud = "1".equals(System.getenv("EB_CLOUD"));
         int port = DEFAULT_PORT;
+        try { if (System.getenv("PORT") != null) port = Integer.parseInt(System.getenv("PORT").trim()); } catch (NumberFormatException ignored) { }
+        if (System.getenv("EB_DATA") != null && !System.getenv("EB_DATA").isBlank()) System.setProperty("examens.data", System.getenv("EB_DATA"));
         for (String a : args) {
-            if (a.equals("--no-browser")) noBrowser = true;
+            if (a.equals("--cloud")) cloud = true;
+            else if (a.equals("--no-browser")) noBrowser = true;
             else if (a.equals("--headless")) headlessFlag = true;
             else if (a.startsWith("--port=")) port = Integer.parseInt(a.substring(7));
             else if (a.startsWith("--data=")) System.setProperty("examens.data", a.substring(7));
         }
+        if (cloud) { headlessFlag = true; noBrowser = true; }
         boolean headless = headlessFlag || GraphicsEnvironment.isHeadless();
         if (headless) noBrowser = noBrowser || headlessFlag;
 
         Store store = new Store(Store.defaultDir());
-        Auth auth = new Auth(store.dir());
+        Auth auth = new Auth(store.dir(), cloud);
         Log.init(store.dir());
+        if (cloud) auth.bootstrapAdmin(System.getenv("EB_ADMIN_USER"), System.getenv("EB_ADMIN_PASSWORD"));
         Log.info("Démarrage " + VERSION + " (Java " + System.getProperty("java.version") + ")");
         try { store.read(); } catch (Exception e) { Log.error("Lecture initiale des données", e); }
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> Log.error("Exception non gérée dans " + t.getName(), e));
         try {
             server = new Server(store, port, Main::quit, auth);
         } catch (BindException busy) {
+            if (cloud) throw busy; // en ligne : pas de port de remplacement
             // Port occupé : si c'est déjà Examens Blancs, on ouvre simplement la fenêtre existante.
             if (isOurs(port)) {
                 if (!noBrowser) Launcher.open("http://localhost:" + port + "/");

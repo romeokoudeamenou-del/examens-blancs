@@ -23,7 +23,7 @@ function defaultState() {
   return {
     v: 2,
     cfg: {
-      school: 'Mon établissement', hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
+      school: 'Mon établissement', auto: { on: true, trav: [{ l: 'Félicitations', min: 16 }, { l: 'Encouragements', min: 14 }, { l: 'Tableau d’honneur', min: 12 }, { l: '-', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }], cond: [{ l: 'Très Bonne', min: 16 }, { l: 'Bonne', min: 13 }, { l: 'Acceptable', min: 10 }, { l: 'Médiocre', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }] }, hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
       subjects: [{ n: 'Français', c: 4, cat: 'Littéraires' }, { n: 'Mathématiques', c: 4, cat: 'Scientifiques' }, { n: 'Anglais', c: 2, cat: 'Littéraires' }, { n: 'SVT', c: 2, cat: 'Scientifiques' }, { n: 'PCT', c: 2, cat: 'Scientifiques' }, { n: 'Histoire-Géo', c: 2, cat: 'Littéraires' }],
       categories: [{ name: 'Littéraires', kind: 'normal' }, { name: 'Scientifiques', kind: 'normal' }, { name: 'Facultatives', kind: 'bonus', seuil: null, max: null }, { name: 'Autres', kind: 'normal' }],
       cs: {}, classes: ['3e A', '3e B'], teachers: {}, tit: {},
@@ -43,14 +43,20 @@ function migrate(d) {
   if (!d || typeof d !== 'object') return base;
   if (d.v === 2) {
     d.cfg = Object.assign({}, base.cfg, d.cfg);
-    if (!Array.isArray(d.exams) || !d.exams.length) d.exams = base.exams;
+    ['classes', 'subjects', 'categories'].forEach(k => { if (!Array.isArray(d.cfg[k])) d.cfg[k] = base.cfg[k] });
+    d.cfg.classes = d.cfg.classes.map(String).filter(Boolean); if (!d.cfg.classes.length) d.cfg.classes = base.cfg.classes;
+    ['tit', 'teachers', 'cs', 'sigs'].forEach(k => { if (d.cfg[k] && (typeof d.cfg[k] !== 'object' || Array.isArray(d.cfg[k]))) d.cfg[k] = base.cfg[k] });
+    if (!(+d.cfg.max > 0)) d.cfg.max = base.cfg.max;
+    if (!d.cfg.auto || typeof d.cfg.auto !== 'object') d.cfg.auto = base.cfg.auto;
+    d.exams = Array.isArray(d.exams) ? d.exams.filter(e => e && typeof e === 'object' && e.id) : [];
+    if (!d.exams.length) d.exams = base.exams;
     if (!d.exams.some(e => e.id === d.cur)) d.cur = d.exams[0].id;
-    d.students = Array.isArray(d.students) ? d.students : [];
+    d.students = (Array.isArray(d.students) ? d.students : []).filter(z => z && typeof z === 'object');
     d.log = Array.isArray(d.log) ? d.log : [];
     d.ui = Object.assign({}, base.ui, d.ui);
     if (!Array.isArray(d.cfg.categories)) d.cfg.categories = base.cfg.categories;
     d.exams.forEach(normExam);
-    d.students.forEach(s => { s.marks = s.marks || {}; s.ap = s.ap || {}; s.det = s.det || {}; if (!s.matricule) s.matricule = matricule(s.id) });
+    d.students.forEach(s => { ['marks', 'ap', 'det', 'bc'].forEach(k => { if (!s[k] || typeof s[k] !== 'object' || Array.isArray(s[k])) s[k] = {} }); s.nom = String(s.nom ?? ''); s.classe = String(s.classe ?? ''); if (!s.id) s.id = uid(); if (!s.matricule) s.matricule = matricule(s.id) });
     return d;
   }
   const cfg = Object.assign({}, base.cfg, d.cfg || {});
@@ -618,8 +624,18 @@ function bulGroups(s) {
   const rest = sb.filter(x => !used.has(x)); if (rest.length) G.push({ cat: null, name: 'Autres', bonus: false, L: rest });
   return G;
 }
+/** Case proposée automatiquement d'après la moyenne (travail / conduite), selon les seuils des Paramètres. */
+function autoPick(key, a) {
+  const A = S.cfg.auto; if (!A || !A.on || a == null || !A[key]) return '';
+  if (!Array.isArray(A[key])) return ''; const k = S.cfg.max / 20, hit = A[key].slice().sort((u, v) => v.min - u.min).find(r => a >= r.min * k);
+  return hit && hit.l !== '-' ? hit.l : '';
+}
+function bcVal(s, key) {
+  const B = (s.bc && s.bc[S.cur]) || {};
+  return B[key] !== undefined ? B[key] : autoPick(key === 'trav' ? 'trav' : key === 'cond' ? 'cond' : '', avg(s));
+}
 function ckRow(s, key, opts) {
-  const cur = (s.bc && s.bc[S.cur] && s.bc[S.cur][key]) || '';
+  const cur = bcVal(s, key);
   return opts.map(o => `<button type="button" class="ck" data-bc="${key}" data-v="${esc(o)}" data-sid="${esc(s.id)}">${cur === o ? '☒' : '☐'} ${esc(o)}</button>`).join('');
 }
 function bul(x, n) {
@@ -698,7 +714,7 @@ function bul(x, n) {
   const tit = (S.cfg.tit && S.cfg.tit[cl]) || '';
   const sg = k => (S.cfg.sigs && S.cfg.sigs[k]) ? `<img src="${S.cfg.sigs[k]}" alt="" class="sg">` : '';
   const wm = S.cfg.logo ? `<img src="${S.cfg.logo}" alt="" class="wm">` : '';
-  return `<section class="bul bl" data-student-id="${esc(s.id)}">${wm}<div class="np bar"><button class="btn sec" data-print-one="${esc(s.id)}">🖨️ Imprimer ce bulletin</button></div>${head}
+  return `<section class="bul bl" data-student-id="${esc(s.id)}">${wm}<div class="np bar"><button class="btn sec" data-bc="auto" data-sid="${esc(s.id)}" title="Recocher Travail et Conduite d’après la moyenne">↺ Cases automatiques</button> <button class="btn sec" data-print-one="${esc(s.id)}">🖨️ Imprimer ce bulletin</button></div>${head}
     <table class="mt"><thead>${th}</thead><tbody>${body}</tbody></table>
     <div class="sum">${res}${yr}${stats}</div>
     <div class="cbs">${box('Travail', 'trav', ['Félicitations', 'Encouragements', 'Tableau d’honneur', 'Avertissement', 'Blâme'])}${box('Conduite', 'cond', ['Très Bonne', 'Bonne', 'Acceptable', 'Médiocre', 'Avertissement', 'Blâme'])}${box('Assiduité', 'ass', ['Bonne', 'Acceptable'])}<div class="cb"><b>Régularité</b><label>Retards : <input class="obs sm" data-bcin="ret" data-sid="${esc(s.id)}" value="${esc(B.ret || '')}"></label><label>Absences : <input class="obs sm" data-bcin="abs" data-sid="${esc(s.id)}" value="${esc(B.abs || '')}"></label></div></div>
@@ -779,7 +795,7 @@ function vEleves() {
   const list = S.students.slice().sort((a, b) => a.classe.localeCompare(b.classe) || a.nom.localeCompare(b.nom));
   return `<h2 style="margin-top:0">Ajouter un élève</h2><div class="row np"><input id="nn" placeholder="Nom et prénom" aria-label="Nom et prénom"><select id="nc">${S.cfg.classes.map(c => `<option>${esc(c)}</option>`).join('')}</select><button class="btn pri" data-a="add">＋ Ajouter</button></div>${profile}
     <h2>Importer un fichier Excel ou CSV</h2><p class="mut" style="margin-top:0">${importHelp()}</p><div class="row"><label class="sel">Classe des élèves importés <select id="ic" aria-label="Classe par défaut">${S.cfg.classes.map(c => `<option ${c === UI.cls ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div><div class="row"><button class="btn sec" data-a="tplx">⬇️ Modèle Excel (avec vos élèves)</button><button class="btn sec" data-a="tplc">⬇️ Modèle CSV</button></div><input type="file" id="xl" accept=".xlsx,.csv,.txt" aria-label="Fichier Excel ou CSV">
-    <h2>Ou coller une liste</h2><textarea id="imp" placeholder="Un élève par ligne : Nom et prénoms;Classe&#10;Awa Diallo;3e A&#10;(la classe est facultative : sans elle, la classe choisie plus haut est utilisée)"></textarea><div class="row" style="margin-top:8px"><button class="btn sec" data-a="imp">Importer la liste</button></div>
+    <h2>Ou coller une liste</h2><p class="mut" style="margin:0 0 6px">Vous pouvez coller directement un tableau copié depuis eSchool ou Excel : numéro, matricule, sexe et date sont ignorés, seuls le nom et le prénom sont gardés.</p><textarea id="imp" placeholder="Un élève par ligne : Nom et prénoms;Classe&#10;Awa Diallo;3e A&#10;(la classe est facultative : sans elle, la classe choisie plus haut est utilisée)"></textarea><div class="row" style="margin-top:8px"><button class="btn sec" data-a="imp">Importer la liste</button></div>
     <h2>Élèves (${S.students.length})</h2>${list.length ? `<div class="scroll"><table class="rows"><tbody>${list.map((s, i) => `<tr style="--i:${i}"><td class="mut">${esc(s.matricule)}</td><td class="b">${esc(s.nom)}</td><td><span class="tag">${esc(s.classe)}</span></td><td><div class="actions"><button class="btn sec" data-edit="${esc(s.id)}">Modifier</button><button class="btn sec" data-print-one="${esc(s.id)}">Bulletin</button><button class="btn del" data-del="${esc(s.id)}">Supprimer</button></div></td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Aucun élève pour le moment.</p>'}`;
 }
 
@@ -799,6 +815,10 @@ function vCfg() {
     <h2>Matières propres à une classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Matière;coef|Matière;coef. Les autres classes gardent la liste ci-dessus.</p><textarea data-k="cs" aria-label="Matières par classe">${esc(Object.entries(c.cs || {}).map(([k, v]) => k + '|' + v.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('|')).join('\n'))}</textarea>
     <h2>Enseignants par matière</h2><p class="mut" style="margin-top:0">Une ligne par matière : Classe|Matière|Nom de l’enseignant</p><textarea data-k="teachers" aria-label="Enseignants">${esc(Object.entries(c.teachers || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
     <h2>Titulaires de classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Nom du titulaire</p><textarea data-k="tit" aria-label="Titulaires">${esc(Object.entries(c.tit || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
+    <h2>Travail et conduite automatiques</h2><p class="mut" style="margin-top:0">Les cases Travail et Conduite du bulletin se cochent d’après la moyenne (sur 20, proportionnelle si le barème est différent). Une ligne par case : <b>libellé;moyenne minimale</b>. Le premier seuil atteint (du plus haut au plus bas) est coché ; le libellé « - » ne coche rien. Un clic sur une case reste possible pour corriger un élève.</p>
+    <div class="grid"><label class="f">Cases automatiques<select data-k="autoOn"><option value="1" ${c.auto && c.auto.on ? 'selected' : ''}>Activées</option><option value="0" ${c.auto && c.auto.on ? '' : 'selected'}>Désactivées</option></select></label>
+    <label class="f">Travail<textarea data-k="autoTrav" rows="6">${esc(((c.auto || {}).trav || []).map(r => r.l + ';' + r.min).join('\n'))}</textarea></label>
+    <label class="f">Conduite<textarea data-k="autoCond" rows="6">${esc(((c.auto || {}).cond || []).map(r => r.l + ';' + r.min).join('\n'))}</textarea></label></div>
     <h2>Signatures (apposées automatiquement sur les bulletins)</h2><p class="mut" style="margin-top:0">Importez une image de la signature (PNG avec fond transparent de préférence, ou photo sur fond blanc).</p>
     ${[['__dir', 'Directeur' + (c.head ? ' : ' + c.head : '')]].concat((c.classes || []).map(k => [k, 'Titulaire ' + k + ((c.tit || {})[k] ? ' : ' + c.tit[k] : '')])).concat([...new Set(Object.values(c.teachers || {}).filter(Boolean))].map(t => ['t:' + t, 'Enseignant : ' + t])).map(([k, l]) => `<div class="row"><label class="sel">${esc(l)} <input type="file" accept="image/*" data-sig="${esc(k)}" aria-label="Signature ${esc(l)}"></label>${(c.sigs || {})[k] ? `<img src="${(c.sigs || {})[k]}" alt="" style="height:40px;background:#fff;border:1px solid #ccc;border-radius:6px"><button class="btn del" data-a="rmsig" data-cl="${esc(k)}">Retirer</button>` : ''}</div>`).join('')}
     <h2>Logo</h2><div class="row"><input type="file" id="lg" accept="image/*" aria-label="Logo">${c.logo ? `<img src="${c.logo}" alt="Logo" style="height:48px;border-radius:8px"><button class="btn del" data-a="rmlogo">Retirer</button>` : ''}</div>
@@ -1055,6 +1075,26 @@ function importHelp() {
   const ex2 = [p.nbI > 0 ? `${esc(m)} I1` : '', p.nbD > 0 ? `${esc(m)} D1` : '', p.compo ? `${esc(m)} Compo` : ''].filter(Boolean).join(', ');
   return base + ` Pour <b>${esc(ex.name)}</b> : une colonne par note et par matière, par exemple <b>${ex2}</b> (I = interrogation, D = devoir, Compo = composition). Le plus simple : téléchargez le modèle ci-dessous.`;
 }
+/**
+ * Lit une liste copiée-collée (eSchool, Excel, Word, texte…). Détecte la ligne d'en-tête (« Nom et prénoms » ou « Nom » + « Prénom », « Classe » facultative) ;
+ * sans en-tête, ignore les colonnes de numéro, matricule, sexe et date et garde le nom (et le prénom s'il est dans la colonne suivante).
+ * Retourne [{ p: nom complet, c0: classe ou '' }].
+ */
+function parsePasted(text) {
+  const rows = lines(text).map(l => (l.includes('\t') ? l.split('\t') : l.split(';')).map(x => x.trim()));
+  let nc = null, cc = -1, start = 0;
+  for (let r = 0; r < Math.min(rows.length, 12) && !nc; r++) { const h = rows[r].map(norm); nc = findNameCols(h); if (nc) { start = r + 1; cc = h.findIndex(x => /^(classe|classes|niveau|class)$/.test(x)) } }
+  const isNamePart = x => /[a-zà-ÿ]{2}/i.test(x) && !/\d/.test(x) && !/^(m|f|masculin|feminin|féminin|garçon|fille|nouveau|ancien|redoublant|affecte|non affecte)$/i.test(x);
+  const out = [];
+  rows.slice(start).forEach(r => {
+    if (nc) { const p = nameOf(r, nc); if (p) out.push({ p, c0: cc >= 0 ? (r[cc] || '') : '' }); return }
+    if (r.length <= 2) { if (r[0]) out.push({ p: r[0], c0: r[1] || '' }); return }
+    const i = r.findIndex(isNamePart); if (i < 0) return;
+    const parts = [r[i]]; if (r[i + 1] && isNamePart(r[i + 1]) && !/^(classe|\d)/i.test(r[i + 1])) parts.push(r[i + 1]);
+    out.push({ p: parts.join(' ').replace(/\s+/g, ' ').trim(), c0: '' });
+  });
+  return out;
+}
 async function importFile(file) {
   if (!file) return;
   try {
@@ -1165,7 +1205,7 @@ document.addEventListener('click', async e => {
   if (d.t) { go(d.t); return }
   if (d.edit) { UI.editId = d.edit; if (UI.tab !== 'eleves') UI.tab = 'eleves'; draw(); return }
   if (d.printOne) { printOne(d.printOne); return }
-  if (d.bc) { const s = byId(d.sid); if (!s) return; s.bc = s.bc || {}; const B = (s.bc[S.cur] = s.bc[S.cur] || {}); B[d.bc] = B[d.bc] === d.v ? '' : d.v; save(); draw(); return }
+  if (d.bc) { const s = byId(d.sid); if (!s) return; s.bc = s.bc || {}; const B = (s.bc[S.cur] = s.bc[S.cur] || {}); if (d.bc === 'auto') { delete B.trav; delete B.cond } else B[d.bc] = bcVal(s, d.bc) === d.v ? '' : d.v; save(); draw(); return }
   if (d.del) {
     const s = byId(d.del); if (!s || !confirm('Supprimer l’élève « ' + s.nom + ' » et toutes ses notes ?')) return;
     snap('suppression de ' + s.nom); logit('Élève supprimé : ' + s.nom); S.students = S.students.filter(x => x.id !== d.del); save(); draw(); toastUndo('Élève supprimé : ' + s.nom); return;
@@ -1261,8 +1301,8 @@ document.addEventListener('click', async e => {
     }
     case 'imp': {
       let n = 0; snap('import de liste');
-      lines($('#imp').value).forEach(l => {
-        const [p, c0] = l.split(/[;\t]/).map(x => x.trim()), c = c0 || ($('#ic') && $('#ic').value) || S.cfg.classes[0] || 'Classe 1';
+      parsePasted($('#imp').value).forEach(({ p, c0 }) => {
+        const c = c0 || ($('#ic') && $('#ic').value) || S.cfg.classes[0] || 'Classe 1';
         if (p && c && !S.students.some(z => z.nom === p && z.classe === c)) { if (!S.cfg.classes.includes(c)) S.cfg.classes.push(c); const id = uid(); S.students.push({ id, matricule: matricule(id), nom: p, classe: c, marks: {}, ap: {}, det: {} }); n++ }
       });
       logit('Import de liste d’élèves'); save(); draw(); if (n) toastUndo(n + ' élève(s) importé(s)'); else { UNDO.pop(); toast('Aucun nouvel élève (déjà présents ou lignes vides)', 'warn') } break;
@@ -1371,6 +1411,8 @@ document.addEventListener('change', async e => {
   const c = S.cfg, parseCoef = (v) => num((v || '').replace(',', '.')) || 1;
   if (k === 'subjects') c.subjects = lines(t.value).map(l => { const [n, v, cat] = l.split(/[;\t:]/); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n);
   else if (k === 'cs') { c.cs = {}; lines(t.value).forEach(l => { const p = l.split('|').map(x => x.trim()); if (p.length > 1) c.cs[p[0]] = p.slice(1).map(q => { const [n, v, cat] = q.split(';'); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n) }) }
+  else if (k === 'autoOn') { c.auto = c.auto || {}; c.auto.on = t.value === '1' }
+  else if (k === 'autoTrav' || k === 'autoCond') { c.auto = c.auto || {}; c.auto[k === 'autoTrav' ? 'trav' : 'cond'] = lines(t.value).map(l => { const [n, m] = l.split(';'); return { l: (n || '').trim(), min: num((m || '').replace(',', '.')) || 0 } }).filter(r => r.l) }
   else if (k === 'categories') c.categories = parseCats(t.value);
   else if (k === 'classes') c.classes = lines(t.value);
   else if (k === 'mentions') c.mentions = lines(t.value).map(l => { const [m, n] = l.split(';'); return { min: num((m || '').replace(',', '.')) || 0, l: (n || '').trim() } });

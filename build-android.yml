@@ -1,0 +1,72 @@
+name: APK Android
+
+# Fabrique l'application Android (fichier .apk) à partir des fichiers android-*.txt.
+# Fonctionne avec un dépôt rangé en dossiers comme avec un dépôt « à plat ».
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Adresse du serveur en ligne à intégrer dans l'application (ex. notes.monecole.org) ; laissez vide pour la saisir au premier lancement"
+        required: false
+        default: ''
+  push:
+    tags: ['v*']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Assembler le projet Android
+        run: |
+          set -e
+          f() { p=$(find . -name "$1" -not -path './mobile/*' | head -n1); [ -n "$p" ] || { echo "Fichier introuvable : $1"; exit 1; }; echo "$p"; }
+          mkdir -p mobile/app/src/main/java/app/examens/mobile mobile/app/src/main/res/xml
+          cp "$(f android-settings.gradle.txt)"            mobile/settings.gradle
+          cp "$(f android-root-build.gradle.txt)"          mobile/build.gradle
+          cp "$(f android-app-build.gradle.txt)"           mobile/app/build.gradle
+          cp "$(f android-AndroidManifest.xml.txt)"        mobile/app/src/main/AndroidManifest.xml
+          cp "$(f android-network_security_config.xml.txt)" mobile/app/src/main/res/xml/network_security_config.xml
+          cp "$(f android-MainActivity.java.txt)"          mobile/app/src/main/java/app/examens/mobile/MainActivity.java
+          cp "$(f examens.keystore)"                       mobile/app/examens.keystore
+          icon=$(find . -name icon.png -not -path './mobile/*' | head -n1)
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p mobile/app/src/main/res/mipmap-$d
+            cp "$icon" mobile/app/src/main/res/mipmap-$d/ic_launcher.png
+          done
+          echo "sdk.dir=$ANDROID_HOME" > mobile/local.properties
+
+      - name: Adresse du serveur intégrée
+        env:
+          SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          mkdir -p mobile/app/src/main/assets
+          out=mobile/app/src/main/assets/server_url.txt
+          if [ -n "$SERVER_URL" ]; then printf '%s\n' "$SERVER_URL" > "$out"
+          else
+            u=$(find . -name server-url.txt -not -path './mobile/*' | head -n1)
+            if [ -n "$u" ]; then head -n1 "$u" > "$out"; else : > "$out"; fi
+          fi
+          echo "Adresse intégrée : $(cat $out)"
+
+      - name: Construire l'APK
+        working-directory: mobile
+        run: gradle --no-daemon assembleRelease
+
+      - name: Renommer
+        run: cp mobile/app/build/outputs/apk/release/app-release.apk Examens_Blancs.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Examens_Blancs-apk
+          path: Examens_Blancs.apk

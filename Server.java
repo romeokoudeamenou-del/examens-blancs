@@ -55,9 +55,11 @@ public final class Server {
         }, "rebind").start();
     }
 
-    private record Who(String name, String role, boolean local) {
+    private record Who(String name, String role, boolean local, Set<String> classes, Set<String> subjects) {
         boolean admin() { return role.equals("admin"); }
         boolean write() { return !role.equals("lecture"); }
+        /** Compte avec limites de travail (classes ou matières). */
+        boolean limited() { return !admin() && (!classes.isEmpty() || !subjects.isEmpty()); }
     }
 
     public int port() { return port; }
@@ -70,6 +72,11 @@ public final class Server {
     private void wrap(HttpExchange ex) throws IOException {
         try {
             if (!hostOk(ex)) { sendJson(ex, 403, Map.of("error", "Hôte non autorisé")); return; }
+            var rh = ex.getResponseHeaders();
+            rh.set("X-Frame-Options", "DENY");
+            rh.set("Referrer-Policy", "no-referrer");
+            rh.set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+            if (secure(ex)) rh.set("Strict-Transport-Security", "max-age=31536000");
             String path = ex.getRequestURI().getPath();
             String m = ex.getRequestMethod();
             boolean read = m.equals("GET") || m.equals("HEAD");
@@ -101,9 +108,21 @@ public final class Server {
     private boolean hostOk(HttpExchange ex) {
         String h = ex.getRequestHeaders().getFirst("Host");
         if (h == null) return false;
+        if (auth.cloud()) return true; // derrière un proxy HTTPS : le nom d'hôte est celui du site
         if (!ex.getRemoteAddress().getAddress().isLoopbackAddress()) return auth.lan() && h.endsWith(":" + port);
         return h.equalsIgnoreCase("localhost:" + port) || h.equals("127.0.0.1:" + port) || h.equals("[::1]:" + port);
     }
+
+    /** Adresse du client (derrière un proxy : premier élément de X-Forwarded-For). */
+    private String ip(HttpExchange ex) {
+        if (auth.cloud()) {
+            String f = ex.getRequestHeaders().getFirst("X-Forwarded-For");
+            if (f != null && !f.isBlank()) return f.split(",")[0].trim();
+        }
+        return ex.getRemoteAddress().getAddress().getHostAddress();
+    }
+
+    private boolean secure(HttpExchange ex) { return auth.cloud() && "https".equalsIgnoreCase(ex.getRequestHeaders().getFirst("X-Forwarded-Proto")); }
 
     private static String cookie(HttpExchange ex) {
         String c = ex.getRequestHeaders().getFirst("Cookie");
@@ -114,10 +133,10 @@ public final class Server {
 
     /** Poste local : administrateur d'office. Poste distant : compte connecté (mode réseau uniquement). */
     private Who who(HttpExchange ex) {
-        if (ex.getRemoteAddress().getAddress().isLoopbackAddress()) return new Who("Poste principal", "admin", true);
+        if (!auth.cloud() && ex.getRemoteAddress().getAddress().isLoopbackAddress()) return new Who("Poste principal", "admin", true, Set.of(), Set.of());
         if (!auth.lan()) return null;
         Auth.Session s = auth.session(cookie(ex));
-        return s == null ? null : new Who(s.name(), s.role(), false);
+        return s == null ? null : new Who(s.name(), s.role(), false, new HashSet<>(s.classes()), new HashSet<>(s.subjects()));
     }
 
     private static void need(boolean ok) { if (!ok) throw new SecurityException("Droits insuffisants pour cette action"); }
@@ -131,15 +150,16 @@ public final class Server {
             case "/api/whoami" -> {
                 Map<String, Object> o = new LinkedHashMap<>();
                 o.put("user", who == null ? null : who.name()); o.put("role", who == null ? null : who.role());
-                o.put("local", who != null && who.local()); o.put("lan", auth.lan());
+                o.put("local", who != null && who.local()); o.put("lan", auth.lan()); o.put("cloud", auth.cloud());
+                o.put("classes", who == null ? List.of() : new ArrayList<>(who.classes())); o.put("subjects", who == null ? List.of() : new ArrayList<>(who.subjects()));
                 sendJson(ex, 200, o);
             }
             case "/api/login" -> {
                 Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
                 if (!(o instanceof Map<?, ?> mm)) throw new IllegalArgumentException("Requête invalide");
                 if (!auth.lan()) throw new IllegalArgumentException("Le mode réseau n'est pas activé");
-                String token = auth.login(str(mm.get("name")), str(mm.get("password")), ex.getRemoteAddress().getAddress().getHostAddress());
-                ex.getResponseHeaders().add("Set-Cookie", "eb_session=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200");
+                String token = auth.login(str(mm.get("name")), str(mm.get("password")), ip(ex));
+                ex.getResponseHeaders().add("Set-Cookie", "eb_session=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200" + (secure(ex) ? "; Secure" : ""));
                 Auth.Session s = auth.session(token);
                 sendJson(ex, 200, Map.of("ok", true, "name", s.name(), "role", s.role()));
             }
@@ -159,13 +179,13 @@ public final class Server {
                 Map<String, Object> o = new LinkedHashMap<>();
                 List<String> urls = new ArrayList<>();
                 if (auth.lan()) for (String a : Auth.addresses()) urls.add("http://" + a + ":" + port + "/");
-                o.put("enabled", auth.lan()); o.put("urls", urls); o.put("users", auth.list()); o.put("local", who.local());
+                o.put("enabled", auth.lan()); o.put("urls", urls); o.put("users", auth.list()); o.put("local", who.local()); o.put("cloud", auth.cloud());
                 sendJson(ex, 200, o);
             }
             case "/api/users" -> {
                 Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
                 if (!(o instanceof Map<?, ?> mm)) throw new IllegalArgumentException("Requête invalide");
-                auth.put(str(mm.get("name")), str(mm.get("role")), mm.get("password") == null ? null : mm.get("password").toString());
+                auth.put(str(mm.get("name")), str(mm.get("role")), mm.get("password") == null ? null : mm.get("password").toString(), strList(mm.get("classes")), strList(mm.get("subjects")));
                 sendJson(ex, 200, Map.of("users", auth.list()));
             }
             case "/api/users/delete" -> {
@@ -190,13 +210,20 @@ public final class Server {
                     String rec = store.takeRecovered();
                     if (rec != null) ex.getResponseHeaders().set("X-Recovered", rec);
                     if (s == null) { ex.sendResponseHeaders(204, -1); return; }
+                    if (!who.admin() && !who.classes().isEmpty()) s = Json.stringify(Limits.view((Map<String, Object>) Json.parse(s), who.classes()));
                     send(ex, 200, MIME.get("json"), s.getBytes(StandardCharsets.UTF_8));
                 } else if (m.equals("PUT") || m.equals("POST")) {
                     need(who.write());
                     String br = ex.getRequestHeaders().getFirst("X-Base-Rev");
                     Long base = null;
                     try { if (br != null) base = Long.parseLong(br.trim()); } catch (NumberFormatException ignored) { }
-                    long r = store.write(new String(body(ex), StandardCharsets.UTF_8), base);
+                    String bodyText = new String(body(ex), StandardCharsets.UTF_8);
+                    long r;
+                    if (who.limited()) {
+                        Object in = Json.parse(bodyText);
+                        if (!(in instanceof Map<?, ?>)) throw new IllegalArgumentException("Les données doivent être un objet JSON");
+                        r = store.writeMerged(st -> Limits.apply(st, (Map<String, Object>) in, who.classes(), who.subjects()), base);
+                    } else r = store.write(bodyText, base);
                     sendJson(ex, 200, Map.of("ok", true, "savedAt", System.currentTimeMillis(), "rev", r));
                 } else sendJson(ex, 405, Map.of("error", "Méthode non autorisée"));
             }
@@ -211,6 +238,7 @@ public final class Server {
             }
             case "/api/settings" -> {
                 if (m.equals("GET")) { sendJson(ex, 200, store.settings()); return; }
+                if (auth.cloud()) throw new IllegalArgumentException("Non disponible sur le serveur en ligne");
                 Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
                 try {
                     store.setExternalDir(o instanceof Map<?, ?> mm && mm.get("externalDir") != null ? mm.get("externalDir").toString() : "");
@@ -292,6 +320,12 @@ public final class Server {
     // ------------------------------------------------------------------ utilitaires
 
     private static String str(Object o) { return o == null ? null : o.toString(); }
+
+    private static List<String> strList(Object o) {
+        List<String> l = new ArrayList<>();
+        if (o instanceof List<?> x) for (Object e : x) if (e != null && !e.toString().isBlank()) l.add(e.toString());
+        return l;
+    }
 
     private static byte[] body(HttpExchange ex) throws IOException {
         byte[] b = ex.getRequestBody().readNBytes(MAX_BODY + 1);

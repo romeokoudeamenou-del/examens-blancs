@@ -144,12 +144,65 @@ public final class Xlsx {
 
     // ------------------------------------------------------------------ lecture
 
-    /** Lit un fichier importé (.xlsx ou .csv) et renvoie ses lignes sous forme de texte. */
+    /** Lit un fichier importé (.xlsx, .csv, ou tableau HTML enregistré en .xls comme le font eSchool et beaucoup de logiciels) et renvoie ses lignes sous forme de texte. */
     public static List<List<String>> readTable(String filename, byte[] data) throws IOException {
         String f = filename == null ? "" : filename.toLowerCase(Locale.ROOT);
+        if (data.length >= 4 && data[0] == 'P' && data[1] == 'K') return readXlsx(data);
+        if (data.length >= 4 && (data[0] & 0xFF) == 0xD0 && (data[1] & 0xFF) == 0xCF && (data[2] & 0xFF) == 0x11 && (data[3] & 0xFF) == 0xE0)
+            throw new IOException("Ce fichier est un ancien Excel (.xls binaire) : ouvrez-le dans Excel et enregistrez-le en .xlsx ou en .csv.");
+        String head = new String(data, 0, Math.min(data.length, 4096), StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT);
+        if (head.contains("<table") || head.contains("<html") || head.contains("<!doctype") || (f.endsWith(".xls") && head.contains("<tr"))) {
+            List<List<String>> t = readHtmlTable(data);
+            if (t.isEmpty()) throw new IOException("Aucun tableau trouvé dans ce fichier. Enregistrez la liste en .xlsx ou en .csv.");
+            return t;
+        }
         if (f.endsWith(".xlsx") || f.endsWith(".xlsm")) return readXlsx(data);
         if (f.endsWith(".xls")) throw new IOException("Le format .xls (ancien Excel) n'est pas pris en charge : enregistrez le fichier en .xlsx ou en .csv.");
         return readCsv(data);
+    }
+
+    /** Lit le plus grand tableau d'un document HTML (<tr>/<td>/<th>). */
+    public static List<List<String>> readHtmlTable(byte[] data) {
+        String text = new String(data, StandardCharsets.UTF_8);
+        if (text.indexOf('\uFFFD') >= 0) text = new String(data, java.nio.charset.Charset.forName("windows-1252"));
+        text = text.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
+        java.util.regex.Matcher tm = java.util.regex.Pattern.compile("(?is)<table[^>]*>(.*?)</table>").matcher(text);
+        List<List<String>> best = new ArrayList<>();
+        List<String> chunks = new ArrayList<>();
+        while (tm.find()) chunks.add(tm.group(1));
+        if (chunks.isEmpty()) chunks.add(text);
+        for (String chunk : chunks) {
+            List<List<String>> rows = new ArrayList<>();
+            java.util.regex.Matcher rm = java.util.regex.Pattern.compile("(?is)<tr[^>]*>(.*?)(?=</tr>|<tr[ >])").matcher(chunk);
+            while (rm.find()) {
+                List<String> row = new ArrayList<>();
+                java.util.regex.Matcher cm = java.util.regex.Pattern.compile("(?is)<t[dh][^>]*>(.*?)(?=</t[dh]>|<t[dh][ >]|$)").matcher(rm.group(1));
+                while (cm.find()) row.add(htmlText(cm.group(1)));
+                if (row.stream().anyMatch(x -> !x.isBlank())) rows.add(row);
+            }
+            if (rows.size() > best.size()) best = rows;
+        }
+        return best;
+    }
+
+    private static String htmlText(String h) {
+        String t = h.replaceAll("(?is)<br\\s*/?>", " ").replaceAll("(?s)<[^>]*>", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("&(#x?[0-9a-fA-F]+|[a-zA-Z]+);").matcher(t);
+        StringBuilder b = new StringBuilder();
+        while (m.find()) {
+            String e = m.group(1), r;
+            try {
+                if (e.startsWith("#x") || e.startsWith("#X")) r = new String(Character.toChars(Integer.parseInt(e.substring(2), 16)));
+                else if (e.startsWith("#")) r = new String(Character.toChars(Integer.parseInt(e.substring(1))));
+                else r = switch (e) { case "nbsp" -> " "; case "amp" -> "&"; case "lt" -> "<"; case "gt" -> ">"; case "quot" -> "\""; case "apos" -> "'";
+                    case "eacute" -> "é"; case "egrave" -> "è"; case "ecirc" -> "ê"; case "euml" -> "ë"; case "agrave" -> "à"; case "acirc" -> "â"; case "ccedil" -> "ç";
+                    case "icirc" -> "î"; case "iuml" -> "ï"; case "ocirc" -> "ô"; case "ugrave" -> "ù"; case "ucirc" -> "û"; case "Eacute" -> "É"; case "Egrave" -> "È"; case "Agrave" -> "À"; case "Ccedil" -> "Ç";
+                    default -> m.group(); };
+            } catch (RuntimeException x) { r = m.group(); }
+            m.appendReplacement(b, java.util.regex.Matcher.quoteReplacement(r));
+        }
+        m.appendTail(b);
+        return b.toString().replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
     }
 
     public static List<List<String>> readCsv(byte[] data) {
