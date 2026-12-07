@@ -5,7 +5,7 @@
 #         ./build.sh deb|rpm|dmg|pkg -> installeur natif de la plateforme
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=1.0.0
+VERSION=1.5.0
 TYPE="${1:-app-image}"
 
 rm -rf build dist

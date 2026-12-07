@@ -45,6 +45,7 @@ Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
 
 - **Classement annuel** (onglet Documents) : par classe ou général, avec la moyenne et le rang de chaque trimestre/semestre, la moyenne annuelle (moyenne des périodes), le rang annuel et la décision. Export PDF, Excel, CSV et impression.
 - **Charte professionnelle** bleu marine et or, avec un logo d'application fixe (il ne change plus avec le logo de l'établissement, qui reste utilisé sur les bulletins et les PDF).
+- **Travail et conduite automatiques** : les cases du bulletin se cochent d'après la moyenne (seuils modifiables dans Paramètres) ; un clic permet de corriger.
 - **Signatures importables** (directeur, titulaires, enseignants) apposées automatiquement sur les bulletins.
 
 ## Nouveautés 1.4

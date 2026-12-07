@@ -1,0 +1,30 @@
+# Serveur en ligne : l'application + Caddy (HTTPS automatique)
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      EB_ADMIN_USER: ${EB_ADMIN_USER:-admin}
+      EB_ADMIN_PASSWORD: ${EB_ADMIN_PASSWORD:-}
+    volumes:
+      - data:/data
+    expose:
+      - "8765"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      EB_DOMAIN: ${EB_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+
+volumes:
+  data:
+  caddy_data:
