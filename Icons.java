@@ -27,19 +27,22 @@ public final class Icons {
         double s = size / 256.0;
         g.scale(s, s);
 
-        g.setPaint(new GradientPaint(0, 0, new Color(0x4F46E5), 256, 256, new Color(0x06B6D4)));
+        g.setPaint(new GradientPaint(0, 0, new Color(0x0B2447), 256, 256, new Color(0x1F4E9C)));
         g.fill(new RoundRectangle2D.Double(8, 8, 240, 240, 56, 56));
+        g.setColor(new Color(0xD4A017));
+        g.setStroke(new BasicStroke(5));
+        g.draw(new RoundRectangle2D.Double(20, 20, 216, 216, 40, 40));
 
         // feuille d'examen
         g.setColor(new Color(0, 0, 0, 40));
         g.fill(new RoundRectangle2D.Double(60, 52, 136, 164, 18, 18));
         g.setColor(Color.WHITE);
         g.fill(new RoundRectangle2D.Double(56, 44, 136, 164, 18, 18));
-        g.setColor(new Color(0xC7CCF5));
+        g.setColor(new Color(0xB8C4DC));
         for (int k = 0; k < 3; k++) g.fill(new RoundRectangle2D.Double(76, 70 + k * 26, k == 2 ? 60 : 96, 11, 6, 6));
 
         // pastille de validation
-        g.setColor(new Color(0x16A34A));
+        g.setColor(new Color(0xD4A017));
         g.fill(new Ellipse2D.Double(122, 130, 90, 90));
         g.setColor(Color.WHITE);
         g.setStroke(new BasicStroke(13, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));

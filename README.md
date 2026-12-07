@@ -8,7 +8,7 @@ Application de bureau : notes, classements, statistiques, bulletins, documents, 
 `jpackage` ne sait créer un .exe que **depuis Windows**. Deux options :
 
 1. **Sur un PC Windows** : installez un [JDK 21](https://adoptium.net) et [WiX 3.14](https://github.com/wixtoolset/wix3/releases), puis double-cliquez sur `build.bat`
-   → `dist\Examens Blancs-1.2.0.exe` (installation sans droits administrateur, raccourci bureau + menu Démarrer).
+   → `dist\Examens Blancs-1.4.0.exe` (installation sans droits administrateur, raccourci bureau + menu Démarrer).
    Sans WiX, `build.bat` produit une version portable (`dist\ExamensBlancs-portable.zip`).
 2. **Sans rien installer** : poussez ce dossier sur GitHub, onglet *Actions* → « Installeur Windows » → *Run workflow*. L'installeur est téléchargeable dans les artefacts.
 
@@ -31,3 +31,23 @@ Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
 
 - **PDF professionnels** : boutons « 📄 PDF » sur le classement de la classe, le classement général et les documents (admis, procès-verbal, relevé de notes). Bandeau en dégradé avec le logo, cartes de statistiques, podium, barres de moyenne, pastilles de mention, tableaux larges en paysage, pagination.
 - **Mode réseau** (Paramètres → Réseau et comptes) : plusieurs ordinateurs de l'établissement travaillent sur les mêmes données hébergées sur un poste. Comptes avec rôles (administrateur, saisie, lecture seule), mots de passe hachés (PBKDF2), fusion automatique des modifications simultanées, mise à jour toutes les 8 secondes.
+
+## Nouveautés 1.3
+
+- **Limites de travail par compte** (Paramètres → Réseau et comptes) : pour chaque utilisateur, classes visibles et matières modifiables. Le serveur filtre ce que le compte lit et refuse toute écriture hors de ses droits (autre classe, autre matière, paramètres, examens, suppression d'élèves).
+- **Application Android (APK)** : dossier `android/`. Le workflow `build-android.yml` assemble le projet Gradle à partir des fichiers `android-*.txt` et produit `Examens_Blancs.apk` (signé avec `examens.keystore`, ce qui permet les mises à jour par-dessus). L'application affiche le serveur du PC ; les données restent sur le PC. Les exports (PDF, Excel) sont enregistrés dans « Téléchargements ».
+
+## Nouveautés 1.5
+
+- **Bulletin au format officiel** (en-tête à trois blocs, tableau par catégories avec « Moyenne des Matières … » et rang, notes d'interrogations/devoirs/composition, résultat, résultats de l'année, statistiques de la classe, cases Travail / Conduite / Assiduité / Régularité, signatures).
+- Nouveaux champs dans *Paramètres* : devise, adresse/contacts, en-tête gauche et droit (séparés par `|`). Dans la fiche élève : sexe et statut (Nouveau/Ancien).
+- Les cases du bulletin se cochent d'un clic ; elles sont enregistrées par élève et par examen.
+
+- **Classement annuel** (onglet Documents) : par classe ou général, avec la moyenne et le rang de chaque trimestre/semestre, la moyenne annuelle (moyenne des périodes), le rang annuel et la décision. Export PDF, Excel, CSV et impression.
+- **Charte professionnelle** bleu marine et or, avec un logo d'application fixe (il ne change plus avec le logo de l'établissement, qui reste utilisé sur les bulletins et les PDF).
+- **Signatures importables** (directeur, titulaires, enseignants) apposées automatiquement sur les bulletins.
+
+## Nouveautés 1.4
+
+- **Serveur en ligne** : démarrage avec `--cloud` (ou `EB_CLOUD=1`). Connexion toujours exigée, premier administrateur créé depuis `EB_ADMIN_USER` / `EB_ADMIN_PASSWORD`, cookie `Secure` derrière HTTPS, en-têtes de sécurité (CSP, X-Frame-Options), mots de passe de 8 caractères minimum. Déploiement : `Dockerfile`, `docker-compose.yml`, `Caddyfile`, `env.example` — voir `GUIDE-SERVEUR-EN-LIGNE.md`.
+- **APK** : l'adresse du serveur peut être intégrée à la fabrication (case du workflow ou fichier `server-url.txt`) ; une adresse de type nom de domaine utilise HTTPS automatiquement.

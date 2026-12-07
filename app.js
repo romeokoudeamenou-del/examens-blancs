@@ -23,7 +23,7 @@ function defaultState() {
   return {
     v: 2,
     cfg: {
-      school: 'Mon établissement', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
+      school: 'Mon établissement', hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
       subjects: [{ n: 'Français', c: 4, cat: 'Littéraires' }, { n: 'Mathématiques', c: 4, cat: 'Scientifiques' }, { n: 'Anglais', c: 2, cat: 'Littéraires' }, { n: 'SVT', c: 2, cat: 'Scientifiques' }, { n: 'PCT', c: 2, cat: 'Scientifiques' }, { n: 'Histoire-Géo', c: 2, cat: 'Littéraires' }],
       categories: [{ name: 'Littéraires', kind: 'normal' }, { name: 'Scientifiques', kind: 'normal' }, { name: 'Facultatives', kind: 'bonus', seuil: null, max: null }, { name: 'Autres', kind: 'normal' }],
       cs: {}, classes: ['3e A', '3e B'], teachers: {}, tit: {},
@@ -91,6 +91,9 @@ async function api(path, opt = {}) {
 let saveTimer = 0, saving = false, dirty = false, REV = null, conflict = false, failCount = 0, mergeTries = 0, BASE = null, ME = null;
 const clone = o => JSON.parse(JSON.stringify(o));
 const isRO = () => !!(ME && ME.role === 'lecture');
+/** Limites du compte : matières modifiables (liste vide = toutes). */
+const canSub = n => !ME || !ME.subjects || !ME.subjects.length || ME.subjects.includes(n);
+let LAN_USERS = [];
 
 /** Bandeau d'alerte persistant (ne disparaît pas tout seul) : erreurs d'enregistrement, conflit, réparation. */
 let barKind = '';
@@ -199,6 +202,10 @@ async function flush() {
     } else if (e.conflict) {
       conflict = true; dirty = false; setStatus('error', 'Conflit');
       alertBar('conflict', '⚠ Ces données ont été modifiées dans une autre fenêtre : <b>rien n’est enregistré ici</b> pour éviter d’écraser l’autre fenêtre. <button class="btn sec" data-a="reload">Recharger les données</button> <button class="btn del" data-a="force">Écraser avec cette fenêtre</button>');
+    } else if (e.status === 403) {
+      dirty = false; setStatus('error', 'Refusé');
+      toast('Modification refusée : ' + e.message + '. Les données du serveur ont été rechargées.', 'err');
+      try { const r = await fetch('/api/state', { headers: { 'X-App': 'examens' } }); if (r.status === 200) { S = migrate(await r.json()); REV = +r.headers.get('X-Rev') || REV; BASE = clone(S); draw() } } catch (x) { /* ignoré */ }
     } else {
       dirty = true; setStatus('error', 'Échec : ' + e.message); saveTimer = setTimeout(flush, 3000);
       if (++failCount >= 2) alertBar('save', '⚠ Vos dernières modifications <b>ne sont pas enregistrées</b> (' + esc(e.message) + '). Ne fermez pas l’application ; vérifiez l’espace disque ou fermez le programme qui verrouille le fichier. Nouvelle tentative automatique…');
@@ -378,7 +385,7 @@ function confetti() {
   if (reduced) return;
   const cv = $('#fx'), ctx = cv.getContext('2d');
   cv.width = innerWidth; cv.height = innerHeight;
-  const cols = ['#4f46e5', '#06b6d4', '#f59e0b', '#ec4899', '#22c55e', '#a855f7'];
+  const cols = ['#1d4f9c', '#c99a12', '#0e7490', '#7c3aed', '#15803d', '#b45309'];
   const P = Array.from({ length: 140 }, () => ({
     x: innerWidth / 2 + (Math.random() - .5) * 200, y: innerHeight * .35, vx: (Math.random() - .5) * 14, vy: -Math.random() * 13 - 4,
     w: 6 + Math.random() * 7, h: 4 + Math.random() * 6, r: Math.random() * 6, vr: (Math.random() - .5) * .4, c: cols[(Math.random() * cols.length) | 0]
@@ -406,8 +413,8 @@ function renderHeader() {
   const ex = curExam();
   $('#t1').textContent = ex.name;
   $('#t2').textContent = S.cfg.school + ' · ' + S.cfg.year;
-  $('#logo').src = S.cfg.logo || 'icon.png';
-  const fav = $('link[rel=icon]'); if (fav) fav.href = S.cfg.logo || 'icon.png';
+  $('#logo').src = 'icon.png';
+  const fav = $('link[rel=icon]'); if (fav) fav.href = 'icon.png';
   $('#tools').innerHTML = `<select data-a="exam" aria-label="Examen">${S.exams.map(e => `<option value="${esc(e.id)}" ${e.id === S.cur ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
     <button data-a="newex" title="Créer un nouvel examen">＋ Nouvel examen</button>
     <span class="pill saved" id="sv"><i></i><span>Enregistré</span></span>
@@ -483,7 +490,7 @@ function vNotes() { return curExam().type === 'blanc' ? vNotesBlanc() : vNotesPe
 function vNotesPeriod() {
   const p = curExam().p, sb = subs(UI.cls), L = inCls(UI.cls);
   if (!L.length) return sel() + none;
-  if (!sb.some(m => m.n === UI.noteSub)) UI.noteSub = sb[0] ? sb[0].n : '';
+  if (!sb.some(m => m.n === UI.noteSub)) UI.noteSub = (sb.find(m => canSub(m.n)) || sb[0] || {}).n || '';
   const n = UI.noteSub, q = UI.q.trim().toLowerCase(), V = q ? L.filter(s => s.nom.toLowerCase().includes(q)) : L;
   const pickSub = `<label class="sel">Matière <select data-a="nsub">${sb.map(m => `<option ${m.n === n ? 'selected' : ''}>${esc(m.n)}</option>`).join('')}</select></label>`;
   const search = `<input class="search" type="search" data-a="q" placeholder="🔎 Rechercher un élève" aria-label="Rechercher un élève" value="${esc(UI.q)}">`;
@@ -495,7 +502,7 @@ function vNotesPeriod() {
     <div class="scroll"><table class="rows"><thead><tr><th class="sticky">Élève</th>${cols.map(c => `<th>${c[2]}</th>`).join('')}<th>Moy. classe</th><th>Moy. matière</th><th>Moy. générale</th></tr></thead><tbody>
     ${V.map((s, r) => { const P = periodParts(s, n); return `<tr style="--i:${r}"><td class="sticky">${esc(s.nom)}</td>${cols.map((c, ci) => {
       const raw = get(s, c[0], c[1]), v = num(raw), out = v != null && (v < 0 || v > S.cfg.max);
-      return `<td><input class="n ${out ? 'bad' : gradeClass(okNote(raw))}" inputmode="decimal" autocomplete="off" aria-label="${esc(s.nom)} – ${esc(n)} – ${c[2]}" data-pid="${esc(s.id)}" data-pk="${c[0]}" data-pi="${c[1]}" data-r="${r}" data-c="${ci}" value="${esc(raw ?? '')}"></td>`;
+      return `<td><input class="n ${out ? 'bad' : gradeClass(okNote(raw))}" inputmode="decimal" autocomplete="off" aria-label="${esc(s.nom)} – ${esc(n)} – ${c[2]}" data-sub="${esc(n)}" data-pid="${esc(s.id)}" data-pk="${c[0]}" data-pi="${c[1]}" data-r="${r}" data-c="${ci}" value="${esc(raw ?? '')}"></td>`;
     }).join('')}<td class="b" id="cl${esc(s.id)}">${f(P.cl)}</td><td class="b" id="mm${esc(s.id)}">${f(P.mat)}</td><td class="b" id="mg${esc(s.id)}">${f(avg(s))}</td></tr>` }).join('')}</tbody></table></div>
     ${V.length ? '' : '<p class="empty" style="margin-top:12px">Aucun élève ne correspond à la recherche.</p>'}
     <p class="mut" style="margin-top:12px">Choisissez la matière, puis saisissez les notes sur ${S.cfg.max}. Entrée ou ↑ ↓ passent à l’élève suivant. Laissez vide ou écrivez « abs » : la note est ignorée. Le nombre d’interrogations et de devoirs se règle dans <b>Paramètres</b>.</p>`;
@@ -590,19 +597,112 @@ function catStatsTable() {
   }).filter(Boolean);
   return rows.length ? '<h2>Moyennes par catégorie</h2>' + tb(['Catégorie', 'Élèves notés', 'Moyenne', 'Meilleure', 'Plus faible'], rows, 'rows') : '';
 }
+const ordF = i => i === 0 ? '1er' : (i + 1) + 'ème';
+const rk1 = (arr, v) => v == null ? null : 1 + arr.filter(z => z > v + 1e-9).length;
+/** Total des points d'un élève (matières normales × coef + bonus) pour un examen. */
+function totalOf(s, e) {
+  let t = 0, w = 0;
+  for (const x of subs(s.classe)) {
+    const v = mk(s, x.n, e); if (v == null) continue;
+    const cat = catByName(x.cat); if (cat && cat.kind === 'bonus') continue;
+    t += v * x.c; w += x.c;
+  }
+  return { t: t + bonusPts(s, e), w };
+}
+/** Groupes de matières pour le bulletin : catégories dans l'ordre, puis « Autres matières ». */
+function bulGroups(s) {
+  const sb = subs(s.classe), G = [], used = new Set();
+  (S.cfg.categories || []).filter(c => c.kind !== 'derived').forEach(c => {
+    const L = sb.filter(x => catByName(x.cat) === c); if (L.length) { G.push({ cat: c, name: c.name, bonus: c.kind === 'bonus', L }); L.forEach(x => used.add(x)) }
+  });
+  const rest = sb.filter(x => !used.has(x)); if (rest.length) G.push({ cat: null, name: 'Autres', bonus: false, L: rest });
+  return G;
+}
+function ckRow(s, key, opts) {
+  const cur = (s.bc && s.bc[S.cur] && s.bc[S.cur][key]) || '';
+  return opts.map(o => `<button type="button" class="ck" data-bc="${key}" data-v="${esc(o)}" data-sid="${esc(s.id)}">${cur === o ? '☒' : '☐'} ${esc(o)}</button>`).join('');
+}
 function bul(x, n) {
-  const { s, a, r } = x, sb = subs(s.classe);
-  const logo = S.cfg.logo ? `<img src="${S.cfg.logo}" alt="" style="height:56px;float:left;margin-right:12px">` : '';
-  const evo = S.exams.length > 1 ? `<p>Évolution des moyennes</p>${bars(S.exams.map(e => [e.name, avg(s, e.id)]).filter(p => p[1] != null))}` : '';
-  return `<section class="bul" data-student-id="${esc(s.id)}"><div class="top"><div>${logo}<h3>${esc(S.cfg.school)}</h3><div>${esc(curExam().name)} · ${esc(S.cfg.year)}</div></div>
-    <div style="text-align:right"><h3>${esc(s.nom)}</h3><div>Classe : ${esc(s.classe)} · Matricule : ${esc(s.matricule || matricule(s.id))}</div><button class="btn sec np" data-print-one="${esc(s.id)}" style="margin-top:6px">🖨️ Imprimer ce bulletin</button></div></div>
-    <div class="scroll" style="box-shadow:none"><table><thead><tr><th>Matière</th><th>Coef.</th><th>Note</th><th>Moy. classe</th><th>Min</th><th>Max</th><th>Rang</th><th>Appréciation</th><th>Visa enseignant</th></tr></thead><tbody>${sb.map(m => {
-      const v = vals(s.classe, m.n), t = mk(s, m.n), ap = s.ap[S.cur] && s.ap[S.cur][m.n];
-      return `<tr style="height:46px"><td>${esc(m.n)}<small>${esc(teacher(s.classe, m.n))}</small><small>${esc(detailText(s, m.n))}</small></td><td>${m.c}</td><td class="b">${t == null ? 'abs.' : f(t)}</td><td>${v.length ? f(mean(v)) : '–'}</td><td>${v.length ? f(Math.min(...v)) : '–'}</td><td>${v.length ? f(Math.max(...v)) : '–'}</td><td>${t == null ? '–' : 1 + v.filter(z => z > t).length + '/' + v.length}</td><td><input class="obs" data-ap="${esc(s.id)}" data-aps="${esc(m.n)}" aria-label="Appréciation ${esc(m.n)}" value="${esc(ap || mention(t))}"></td><td style="min-width:90px"></td></tr>`;
-    }).join('')}</tbody></table></div>
-    ${catTable(s)}<dl style="margin-top:12px"><div><dt>Moyenne générale</dt><dd>${f(a)} / ${S.cfg.max}</dd></div>${bonusPts(s) > 0 ? `<div><dt>Points bonus retenus</dt><dd>+${f(bonusPts(s))}</dd></div>` : ''}<div><dt>Rang</dt><dd>${r ? r + ' / ' + n : '–'}</dd></div><div><dt>Mention</dt><dd>${mention(a) || '–'}</dd></div></dl>${evo}
-    <div style="margin-top:18px;break-inside:avoid"><div style="font-weight:700;margin-bottom:4px">Observation :</div><div style="height:58px;border-bottom:1px solid #777"></div>
-    <div style="margin-top:12px;display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap"><div style="flex:1;min-width:220px">Nom et prénom du parent ou tuteur :<div style="height:28px;border-bottom:1px solid #777"></div></div><div style="width:190px">Signature du parent ou tuteur :<div style="height:28px;border-bottom:1px solid #777"></div></div></div></div>${sig2(s.classe, 0)}</section>`;
+  const { s, a, r } = x, ex = curExam(), per = ex.type !== 'blanc', p = ex.p, cl = s.classe, mx = S.cfg.max;
+  const B = (s.bc && s.bc[S.cur]) || {}, cls = inCls(cl).slice().sort((u, v) => u.nom.localeCompare(v.nom));
+  const nI = per ? p.nbI : 0, nD = per ? p.nbD : 0, compo = per && p.compo, nNotes = nI + nD;
+  const ncol = 1 + (per ? nNotes + 1 + (compo ? 1 : 0) + 1 : 1) + 1 + 1 + 1 + 1 + 1 + 1; // disciplines … signature
+  const G = bulGroups(s), derived = (S.cfg.categories || []).filter(c => c.kind === 'derived');
+  const showHead = G.length > 1 || derived.length || G.some(g => g.bonus);
+  const logo = S.cfg.logo ? `<img src="${S.cfg.logo}" alt="" class="lg">` : '';
+  const ml = (t, sep = '|') => String(t || '').split(sep).map(z => z.trim()).filter(Boolean).map(z => esc(z)).join('<br>');
+  const ordTxt = per ? ordF(Math.max(0, S.exams.filter(e => e.type === ex.type).findIndex(e => e.id === ex.id))) + ' ' + (ex.type === 'semestre' ? 'SEMESTRE' : 'TRIMESTRE') : '';
+  const title = per ? 'BULLETIN DE NOTES DU ' + ordTxt : 'BULLETIN DE NOTES — ' + esc(ex.name.toUpperCase());
+  const head = `<div class="bh"><div class="l">${ml(S.cfg.hdr)}</div><div class="c">${logo}<b>${esc(S.cfg.school)}</b>${S.cfg.devise ? '<i>Devise : ' + esc(S.cfg.devise) + '</i>' : ''}${S.cfg.addr ? '<small>' + ml(S.cfg.addr) + '</small>' : ''}</div><div class="r">${ml(S.cfg.pays)}</div></div>
+    <div class="bt"><div class="ttl">${title}<div class="nm">Nom et prénoms : <b>${esc(s.nom)}</b></div></div><table class="ib"><tr><td>Année</td><td>${esc(S.cfg.year)}</td></tr><tr><td>Classe</td><td>${esc(cl)}</td></tr><tr><td>N° d’ordre</td><td>${cls.indexOf(s) + 1}</td></tr><tr><td>Matricule</td><td>${esc(s.matricule || matricule(s.id))}</td></tr><tr><td>Sexe</td><td>${esc(s.sexe || '')}</td></tr><tr><td>Statut</td><td>${esc(s.statut || '')}</td></tr><tr><td>Effectif</td><td>${cls.length}</td></tr></table></div>`;
+  let th;
+  if (per) th = `<tr><th rowspan="2" class="dis">DISCIPLINES</th>${nNotes ? `<th colspan="${nNotes}">Notes de classe</th>` : ''}<th rowspan="2">Moy de Classe</th>${compo ? '<th rowspan="2">Note de Compo</th>' : ''}<th rowspan="2">Moy sur ${mx}</th><th rowspan="2">Coef.</th><th rowspan="2">Moy Trimest.</th><th rowspan="2">Rang</th><th rowspan="2">Appréciation</th><th rowspan="2">Nom du Professeur</th><th rowspan="2">Signature</th></tr>` +
+    (nNotes ? `<tr>${Array.from({ length: nI }, (_, i) => `<th>Interro${nI > 1 ? ' ' + (i + 1) : ''}</th>`).join('')}${Array.from({ length: nD }, (_, i) => `<th>Devoir${nD > 1 ? ' ' + (i + 1) : ''}</th>`).join('')}</tr>` : '');
+  else th = `<tr><th class="dis">DISCIPLINES</th><th>Note /${mx}</th><th>Coef.</th><th>Note × Coef.</th><th>Rang</th><th>Appréciation</th><th>Nom du Professeur</th><th>Signature</th></tr>`;
+  const num2 = v => v == null ? '' : f(v);
+  const subRow = (m, bonus, cat) => {
+    const v = mk(s, m.n), L = vals(cl, m.n), P = per ? periodParts(s, m.n) : null, ap = (s.ap[S.cur] && s.ap[S.cur][m.n]) || (v != null && !bonus ? mention(v) : '');
+    const pts = v == null ? null : bonus ? Math.max(0, v - ((cat && cat.seuil) ?? S.cfg.pass)) * m.c : v * m.c;
+    let c = `<td class="dis">${esc(m.n)}</td>`;
+    if (per) {
+      const D = detOf(s, m.n);
+      for (let i = 0; i < nI; i++) c += `<td>${num2(okNote((D.i || [])[i]))}</td>`;
+      for (let i = 0; i < nD; i++) c += `<td>${num2(okNote((D.d || [])[i]))}</td>`;
+      c += `<td>${num2(P.cl)}</td>${compo ? `<td>${num2(P.c)}</td>` : ''}<td class="b">${num2(v)}</td>`;
+    } else c += `<td class="b">${filled(s, m.n) && v == null ? 'abs.' : num2(v)}</td>`;
+    c += `<td>${bonus ? '-' : m.c}</td><td>${pts == null ? '' : (bonus ? '+' : '') + f(pts)}</td><td>${v == null ? '' : rk1(L, v)}</td><td class="ap">${esc(ap)}</td><td class="pr">${esc(teacher(cl, m.n))}</td><td>${(S.cfg.sigs && S.cfg.sigs['t:' + teacher(cl, m.n)]) ? `<img src="${S.cfg.sigs['t:' + teacher(cl, m.n)]}" alt="" class="sgt">` : ''}</td>`;
+    return `<tr>${c}</tr>`;
+  };
+  let body = '';
+  G.forEach(g => {
+    const up = g.name.toUpperCase();
+    if (showHead) body += `<tr class="gh"><td colspan="${ncol}">Matières ${esc(up)}</td></tr>`;
+    body += g.L.map(m => subRow(m, g.bonus, g.cat)).join('');
+    if (showHead) {
+      if (g.bonus) {
+        let pts = 0; g.L.forEach(m => { const v = mk(s, m.n); if (v != null) pts += Math.max(0, v - ((g.cat.seuil) ?? S.cfg.pass)) * m.c });
+        if (g.cat.max != null) pts = Math.min(pts, g.cat.max);
+        body += `<tr class="gs"><td colspan="${ncol - 5}">Total des points des matières ${esc(g.name.toLowerCase())}</td><td>-</td><td>+${f(pts)}</td><td colspan="3"></td></tr>`;
+      } else {
+        let w = 0; g.L.forEach(m => { if (mk(s, m.n) != null) w += m.c });
+        const ca = g.cat ? catAvg(s, g.cat) : (() => { let t = 0, ww = 0; g.L.forEach(m => { const v = mk(s, m.n); if (v != null) { t += v * m.c; ww += m.c } }); return ww ? t / ww : null })();
+        const all = g.cat ? cls.map(z => catAvg(z, g.cat)).filter(z => z != null) : [];
+        body += `<tr class="gs"><td colspan="${ncol - 7}">Moyenne des Matières ${esc(g.name)}</td><td>${w || ''}</td><td colspan="2">${num2(ca)}</td><td>${g.cat && ca != null ? rk1(all, ca) : ''}</td><td colspan="2"></td></tr>`;
+      }
+    }
+  });
+  derived.forEach(c => {
+    const v = catAvg(s, c), all = cls.map(z => catAvg(z, c)).filter(z => z != null);
+    body += `<tr class="gs"><td colspan="${ncol - 7}">Moyenne ${esc(c.name)}</td><td></td><td colspan="2">${num2(v)}</td><td>${v == null ? '' : rk1(all, v)}</td><td colspan="2"></td></tr>`;
+  });
+  const T = totalOf(s, S.cur), bp = bonusPts(s);
+  const sameT = S.exams.filter(e => e.type === ex.type);
+  const yrRows = sameT.map((e, i) => {
+    const av = avg(s, e.id); if (av == null) return '';
+    const R = ranked(cl, e.id), me = R.find(z => z.s === s);
+    return `<tr><td>${per ? ordF(i) : esc(e.name)}</td><td>${f(totalOf(s, e.id).t)}</td><td>${f(av)}</td><td>${me && me.r ? me.r : ''}</td></tr>`;
+  }).join('');
+  let annual = '';
+  if (per && sameT.length > 1) {
+    const mine = sameT.map(e => avg(s, e.id)).filter(v => v != null);
+    if (mine.length > 1) {
+      const am = z => { const q = sameT.map(e => avg(z, e.id)).filter(v => v != null); return q.length ? mean(q) : null };
+      const mv = mean(mine); annual = `<tr class="gs"><td>Annuel</td><td></td><td>${f(mv)}</td><td>${rk1(cls.map(am).filter(v => v != null), mv)}</td></tr>`;
+    }
+  }
+  const A = ranked(cl).filter(z => z.a != null).map(z => z.a);
+  const stats = `<table class="bx"><tr><th colspan="2">Statistiques de la classe</th></tr><tr><td>Moyenne la plus forte</td><td>${A.length ? f(Math.max(...A)) : ''}</td></tr><tr><td>Moyenne la plus faible</td><td>${A.length ? f(Math.min(...A)) : ''}</td></tr><tr><td>Moyenne ${per ? (ex.type === 'semestre' ? 'semestrielle' : 'trimestrielle') : 'de la classe'}</td><td>${A.length ? f(mean(A)) : ''}</td></tr></table>`;
+  const res = `<table class="bx"><tr><th colspan="2">Résultat ${per ? 'du ' + (ex.type === 'semestre' ? 'semestre' : 'trimestre') : ''}</th></tr><tr><td>Total des points</td><td>${T.w ? f(T.t) : ''}</td></tr><tr><td>Total Coefficient</td><td>${T.w || ''}</td></tr><tr><td>Moyenne</td><td class="b">${f(a)}</td></tr><tr><td>Rang</td><td class="b">${r ? r + (r === 1 ? 'er' : 'ème') + ' / ' + n : ''}</td></tr>${bp > 0 ? `<tr><td>Dont points bonus</td><td>+${f(bp)}</td></tr>` : ''}</table>`;
+  const yr = `<table class="bx"><tr><th colspan="4">Résultats de l’année</th></tr><tr><td class="b">${per ? (ex.type === 'semestre' ? 'SEMESTRE' : 'TRIMESTRE') : 'EXAMEN'}</td><td class="b">Total</td><td class="b">Moyenne</td><td class="b">Rang</td></tr>${yrRows}${annual}</table>`;
+  const box = (t, k, o) => `<div class="cb"><b>${t}</b>${ckRow(s, k, o)}</div>`;
+  const tit = (S.cfg.tit && S.cfg.tit[cl]) || '';
+  const sg = k => (S.cfg.sigs && S.cfg.sigs[k]) ? `<img src="${S.cfg.sigs[k]}" alt="" class="sg">` : '';
+  const wm = S.cfg.logo ? `<img src="${S.cfg.logo}" alt="" class="wm">` : '';
+  return `<section class="bul bl" data-student-id="${esc(s.id)}">${wm}<div class="np bar"><button class="btn sec" data-print-one="${esc(s.id)}">🖨️ Imprimer ce bulletin</button></div>${head}
+    <table class="mt"><thead>${th}</thead><tbody>${body}</tbody></table>
+    <div class="sum">${res}${yr}${stats}</div>
+    <div class="cbs">${box('Travail', 'trav', ['Félicitations', 'Encouragements', 'Tableau d’honneur', 'Avertissement', 'Blâme'])}${box('Conduite', 'cond', ['Très Bonne', 'Bonne', 'Acceptable', 'Médiocre', 'Avertissement', 'Blâme'])}${box('Assiduité', 'ass', ['Bonne', 'Acceptable'])}<div class="cb"><b>Régularité</b><label>Retards : <input class="obs sm" data-bcin="ret" data-sid="${esc(s.id)}" value="${esc(B.ret || '')}"></label><label>Absences : <input class="obs sm" data-bcin="abs" data-sid="${esc(s.id)}" value="${esc(B.abs || '')}"></label></div></div>
+    <div class="ft"><div><b>Signature et nom du Titulaire</b><br>${sg(cl)}${esc(tit)}</div><div><b>Observations et décisions du conseil</b><br>${a != null ? 'Travail : ' + esc(mention(a)) : ''}<input class="obs" data-bcin="obs" data-sid="${esc(s.id)}" value="${esc(B.obs || '')}" aria-label="Observations du conseil"></div><div><b>Le Directeur</b><br>${sg('__dir')}${esc(S.cfg.head)}</div></div></section>`;
 }
 function vBul() {
   const R = ranked(UI.cls);
@@ -611,7 +711,46 @@ function vBul() {
   return sel('<button class="btn pri" data-a="print">🖨️ Imprimer tous les bulletins</button><button class="btn sec" data-a="dlb">⬇️ Télécharger (HTML)</button>') + R.map(x => bul(x, n)).join('');
 }
 
+// ----- classement annuel
+const perExams = () => { const P = S.exams.filter(e => e.type !== 'blanc'); return P.length ? P : S.exams };
+const perLabel = (e, i) => (e.type === 'semestre' ? 'S' : e.type === 'trimestre' ? 'T' : 'E') + (i + 1);
+/** Classement annuel : moyenne de chaque période, rang obtenu dans la classe à chaque période, moyenne annuelle (moyenne des périodes) et rang annuel. */
+function annualData(general) {
+  const E = perExams(), L = [];
+  (general ? S.cfg.classes : [UI.cls]).forEach(c => {
+    const R = E.map(e => ranked(c, e.id));
+    inCls(c).forEach(s => {
+      const avs = E.map(e => avg(s, e.id)), rks = R.map(r => { const x = r.find(z => z.s === s); return x && x.a != null ? x.r : null });
+      const v = avs.filter(a => a != null);
+      L.push({ s, c, avs, rks, m: v.length ? mean(v) : null, g: null, rc: null });
+    });
+  });
+  const rankAll = (arr, key) => { const o = arr.filter(x => x.m != null).sort((a, b) => b.m - a.m); o.forEach((x, i) => x[key] = i && Math.abs(x.m - o[i - 1].m) < 1e-9 ? o[i - 1][key] : i + 1) };
+  rankAll(L, 'g'); S.cfg.classes.forEach(c => rankAll(L.filter(x => x.c === c), 'rc'));
+  L.sort((a, b) => (a.m == null) - (b.m == null) || (a.g || 0) - (b.g || 0) || a.s.nom.localeCompare(b.s.nom));
+  return { E, L };
+}
+function annualRows(general) {
+  const { E, L } = annualData(general), r2 = v => v == null ? '' : Math.round(v * 100) / 100;
+  const head = ['Rang', 'Élève', ...(general ? ['Classe', 'Rang cl.'] : []), ...E.flatMap((e, i) => [perLabel(e, i) + ' Moy.', perLabel(e, i) + ' Rang']), 'Moy. annuelle', 'Décision'];
+  return [head].concat(L.map(x => [x.g || '', x.s.nom, ...(general ? [x.c, x.rc || ''] : []), ...x.avs.flatMap((a, i) => [r2(a), x.rks[i] || '']), r2(x.m), x.m == null ? '' : decision(x.m)]));
+}
+function annualFmt(rw, general) {
+  const off = general ? 4 : 2, nP = rw[0].length - off - 2;
+  return rw.slice(1).map(r => r.map((v, i) => v === '' ? '–' : typeof v !== 'number' ? String(v) : (i === 0 || (general && i === 3) || (i >= off && i < off + nP && (i - off) % 2 === 1)) ? String(v) : f(v)));
+}
+function annualPdf(general) {
+  const { E, L } = annualData(general), R = L.filter(x => x.m != null);
+  if (!R.length) { toast('Aucune moyenne à exporter', 'warn'); return }
+  const rows = annualRows(general), head = rows[0], nP = E.length * 2, off = general ? 4 : 2;
+  const columns = head.map((h, i) => i === 0 ? { h, w: 1.1, a: 'c' } : i === 1 ? { h, w: 3.3, a: 'l', b: true } : i < off ? { h, w: 1.3, a: 'c' } : i < off + nP ? { h, w: 1.15, a: 'c' } : i === off + nP ? { h: 'Moy. annuelle', w: 2.1, a: 'r', b: true } : { h, w: 1.6, a: 'c' });
+  dlPdf({ title: general ? 'Classement annuel général' : 'Classement annuel de la classe', subtitle: (general ? 'Toutes les classes' : UI.cls) + ' · ' + E.map((e, i) => perLabel(e, i) + ' = ' + e.name).join(' · ') + ' · ' + S.cfg.year,
+    columns, rows: annualFmt(rows, general).map(r => r.map(v => v === '–' ? '' : v)),
+    vals: L.map(x => x.m), barCol: -1, pillCol: head.length - 1, toned: true, medals: true, stats: rankStats(R.map(x => x.m)),
+    podium: R.slice(0, 3).map(x => ({ n: x.s.nom + (general ? ' (' + x.c + ')' : ''), a: f(x.m), v: x.m, r: String(x.g) })) }, 'classement-annuel-' + (general ? 'general' : UI.cls));
+}
 function docRows() {
+  if (UI.docT === 'annuel' || UI.docT === 'annuelg') return annualRows(UI.docT === 'annuelg');
   const R = ranked(UI.cls), sb = subs(UI.cls);
   if (UI.docT === 'releve' || UI.docT === 'rel1') return [['Élève', ...sb.map(m => m.n), 'Moyenne']].concat(R.map(x => [x.s.nom, ...sb.map(m => { const v = mk(x.s, m.n); return v == null ? '' : v }), x.a == null ? '' : Math.round(x.a * 100) / 100]));
   return [['Rang', 'Élève', 'Moyenne', 'Décision']].concat(R.map(x => [x.r || '', x.s.nom, x.a == null ? '' : Math.round(x.a * 100) / 100, decision(x.a)]));
@@ -620,10 +759,11 @@ function vDoc() {
   const R = ranked(UI.cls);
   if (!R.length) return sel() + none;
   const A = R.filter(x => x.a != null), ad = A.filter(x => x.a >= S.cfg.pass), sb = subs(UI.cls);
-  const tools = `<label class="sel">Document <select data-a="doc">${[['admis', 'Admis et ajournés'], ['pv', 'Procès-verbal'], ['releve', 'Relevé de notes'], ['rel1', 'Relevés individuels']].map(([k, l]) => `<option value="${k}" ${k === UI.docT ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${printBtn('<button class="btn pri" data-a="pdfd">📄 PDF</button><button class="btn sec" data-a="dldx">⬇️ Excel</button><button class="btn sec" data-a="dldc">⬇️ CSV</button>')}`;
+  const tools = `<label class="sel">Document <select data-a="doc">${[['admis', 'Admis et ajournés'], ['pv', 'Procès-verbal'], ['releve', 'Relevé de notes'], ['rel1', 'Relevés individuels'], ['annuel', 'Classement annuel (classe)'], ['annuelg', 'Classement annuel général']].map(([k, l]) => `<option value="${k}" ${k === UI.docT ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${printBtn('<button class="btn pri" data-a="pdfd">📄 PDF</button><button class="btn sec" data-a="dldx">⬇️ Excel</button><button class="btn sec" data-a="dldc">⬇️ CSV</button>')}`;
   const line = x => [x.r || '–', x.s.nom, f(x.a), mention(x.a)], H = ['Rang', 'Élève', 'Moyenne', 'Mention'];
   let b;
   if (UI.docT === 'rel1') b = R.map(x => `<section class="bul"><div class="top"><div><h3>${esc(S.cfg.school)}</h3><div>${esc(curExam().name)} · ${esc(S.cfg.year)}</div></div><div style="text-align:right"><h3>Relevé de notes</h3><div>${esc(x.s.nom)} · ${esc(UI.cls)}</div></div></div>${tb(['Matière', 'Coef.', 'Note'], sb.map(m => { const v = mk(x.s, m.n); return [m.n, m.c, v == null ? 'abs.' : f(v)] }))}<p>Moyenne générale : <b>${f(x.a)}</b> / ${S.cfg.max}</p></section>`).join('');
+  else if (UI.docT === 'annuel' || UI.docT === 'annuelg') { const rw = annualRows(UI.docT === 'annuelg'); b = `<h3>${UI.docT === 'annuelg' ? 'Classement annuel général' : 'Classement annuel – ' + esc(UI.cls)}</h3><p class="mut">Moyenne annuelle = moyenne des moyennes des périodes (${perExams().map((e, i) => perLabel(e, i) + ' = ' + esc(e.name)).join(' · ')}). « Rang » d’une période = rang dans la classe.</p>` + tb(rw[0], annualFmt(rw, UI.docT === 'annuelg'), 'rows') }
   else if (UI.docT === 'releve') b = '<h3>Relevé de notes</h3>' + tb(['Élève', ...sb.map(m => m.n), 'Moyenne'], R.map(x => [x.s.nom, ...sb.map(m => { const v = mk(x.s, m.n); return v == null ? '–' : f(v) }), f(x.a)]), 'rows');
   else if (UI.docT === 'pv') b = `<h3>Procès-verbal des délibérations</h3><p>Classe ${esc(UI.cls)} : ${A.length} élève(s) noté(s), moyenne de classe ${A.length ? f(mean(A.map(x => x.a))) : '–'}, ${ad.length} admis, ${A.length - ad.length} ajourné(s) (seuil ${S.cfg.pass}/${S.cfg.max}).</p>` + tb(['Rang', 'Élève', 'Moyenne', 'Décision'], R.map(x => [x.r || '–', x.s.nom, f(x.a), decision(x.a)]), 'rows') + sig2(UI.cls);
   else b = `<h3>Admis (${ad.length})</h3>` + tb(H, ad.map(line), 'rows') + `<h3 style="margin-top:18px">Ajournés (${A.length - ad.length})</h3>` + tb(H, A.filter(x => x.a < S.cfg.pass).map(line), 'rows');
@@ -634,7 +774,7 @@ function vEleves() {
   const ed = byId(UI.editId);
   const profile = ed ? `<div class="profile"><div class="row"><h2 style="margin:0;flex:1">Modifier la fiche de ${esc(ed.nom)}</h2><button class="btn sec" data-a="close-profile">Fermer</button></div>
     <div class="grid"><label class="f">Matricule<input data-pf="matricule" value="${esc(ed.matricule)}"></label><label class="f">Nom et prénom<input data-pf="nom" value="${esc(ed.nom)}"></label>
-    <label class="f">Classe<select data-pf="classe">${S.cfg.classes.map(c => `<option ${c === ed.classe ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+    <label class="f">Sexe<select data-pf="sexe"><option value="">–</option>${['M', 'F'].map(v => `<option ${ed.sexe === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label class="f">Statut<select data-pf="statut"><option value="">–</option>${['Nouveau', 'Ancien'].map(v => `<option ${ed.statut === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label><label class="f">Classe<select data-pf="classe">${S.cfg.classes.map(c => `<option ${c === ed.classe ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
     <p class="mut">Seules les informations nécessaires à la gestion scolaire sont conservées : matricule, nom et prénom, classe.</p></div>` : '';
   const list = S.students.slice().sort((a, b) => a.classe.localeCompare(b.classe) || a.nom.localeCompare(b.nom));
   return `<h2 style="margin-top:0">Ajouter un élève</h2><div class="row np"><input id="nn" placeholder="Nom et prénom" aria-label="Nom et prénom"><select id="nc">${S.cfg.classes.map(c => `<option>${esc(c)}</option>`).join('')}</select><button class="btn pri" data-a="add">＋ Ajouter</button></div>${profile}
@@ -652,28 +792,30 @@ function examSection() {
 }
 function vCfg() {
   const c = S.cfg;
-  return `<div class="grid"><label class="f">Établissement<input data-k="school" value="${esc(c.school)}"></label><label class="f">Intitulé de l’examen affiché<input data-k="exam" value="${esc(curExam().name)}"></label><label class="f">Année scolaire<input data-k="year" value="${esc(c.year)}"></label><label class="f">Note maximale<input data-k="max" inputmode="numeric" value="${c.max}"></label><label class="f">Seuil de réussite<input data-k="pass" inputmode="decimal" value="${c.pass}"></label><label class="f">Chef d’établissement<input data-k="head" value="${esc(c.head || '')}"></label></div>
+  return `<div class="grid"><label class="f">Établissement<input data-k="school" value="${esc(c.school)}"></label><label class="f">Devise de l’établissement<input data-k="devise" value="${esc(c.devise)}"></label><label class="f">Adresse / contacts (bulletin)<input data-k="addr" value="${esc(c.addr)}" placeholder="BP 12, Lomé | Tél : 90 00 00 00"></label><label class="f">En-tête gauche (séparer par |)<input data-k="hdr" value="${esc(c.hdr)}" placeholder="MINISTÈRE …|DRE …|IESG …"></label><label class="f">En-tête droit (séparer par |)<input data-k="pays" value="${esc(c.pays)}"></label><label class="f">Intitulé de l’examen affiché<input data-k="exam" value="${esc(curExam().name)}"></label><label class="f">Année scolaire<input data-k="year" value="${esc(c.year)}"></label><label class="f">Note maximale<input data-k="max" inputmode="numeric" value="${c.max}"></label><label class="f">Seuil de réussite<input data-k="pass" inputmode="decimal" value="${c.pass}"></label><label class="f">Chef d’établissement<input data-k="head" value="${esc(c.head || '')}"></label></div>
     ${examSection()}
     <h2>Matières et coefficients</h2><p class="mut" style="margin-top:0">Une ligne par matière : <b>Matière;coefficient;Catégorie</b> (la catégorie est facultative). Exemple : Français;4;Littéraires</p><textarea data-k="subjects" aria-label="Matières">${esc(c.subjects.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('\n'))}</textarea>
     <h2>Catégories de matières</h2><p class="mut" style="margin-top:0">Une ligne par catégorie.<br>• Simple : <b>Littéraires</b><br>• Facultatives en bonus : <b>Facultatives;bonus;10;2</b> — seuls les points au-dessus de 10 comptent (multipliés par le coefficient), avec 2 points au maximum retenus. Laissez le seuil ou le maximum vide pour ne pas en mettre.<br>• Catégorie calculée : <b>Lettres et sciences;calcul;Littéraires*2+Scientifiques*1</b> — moyenne pondérée d’autres catégories.</p><textarea data-k="categories" aria-label="Catégories">${esc(catsText())}</textarea>
     <h2>Matières propres à une classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Matière;coef|Matière;coef. Les autres classes gardent la liste ci-dessus.</p><textarea data-k="cs" aria-label="Matières par classe">${esc(Object.entries(c.cs || {}).map(([k, v]) => k + '|' + v.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('|')).join('\n'))}</textarea>
     <h2>Enseignants par matière</h2><p class="mut" style="margin-top:0">Une ligne par matière : Classe|Matière|Nom de l’enseignant</p><textarea data-k="teachers" aria-label="Enseignants">${esc(Object.entries(c.teachers || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
     <h2>Titulaires de classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Nom du titulaire</p><textarea data-k="tit" aria-label="Titulaires">${esc(Object.entries(c.tit || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
+    <h2>Signatures (apposées automatiquement sur les bulletins)</h2><p class="mut" style="margin-top:0">Importez une image de la signature (PNG avec fond transparent de préférence, ou photo sur fond blanc).</p>
+    ${[['__dir', 'Directeur' + (c.head ? ' : ' + c.head : '')]].concat((c.classes || []).map(k => [k, 'Titulaire ' + k + ((c.tit || {})[k] ? ' : ' + c.tit[k] : '')])).concat([...new Set(Object.values(c.teachers || {}).filter(Boolean))].map(t => ['t:' + t, 'Enseignant : ' + t])).map(([k, l]) => `<div class="row"><label class="sel">${esc(l)} <input type="file" accept="image/*" data-sig="${esc(k)}" aria-label="Signature ${esc(l)}"></label>${(c.sigs || {})[k] ? `<img src="${(c.sigs || {})[k]}" alt="" style="height:40px;background:#fff;border:1px solid #ccc;border-radius:6px"><button class="btn del" data-a="rmsig" data-cl="${esc(k)}">Retirer</button>` : ''}</div>`).join('')}
     <h2>Logo</h2><div class="row"><input type="file" id="lg" accept="image/*" aria-label="Logo">${c.logo ? `<img src="${c.logo}" alt="Logo" style="height:48px;border-radius:8px"><button class="btn del" data-a="rmlogo">Retirer</button>` : ''}</div>
     <h2>Classes</h2><textarea data-k="classes" aria-label="Classes">${esc(c.classes.join('\n'))}</textarea>
     <h2>Mentions (note minimale ; libellé)</h2><textarea data-k="mentions" aria-label="Mentions">${esc(c.mentions.map(x => x.min + ';' + x.l).join('\n'))}</textarea>
     <h2>Accès</h2><p class="mut" style="margin-top:0">Un code d’accès verrouille l’affichage sur cet ordinateur. Ce n’est pas un chiffrement : il ne remplace pas de vrais comptes.</p><div class="row"><input type="password" id="np" placeholder="Nouveau code" aria-label="Nouveau code"><button class="btn sec" data-a="setlock">Enregistrer le code</button>${c.lock ? '<button class="btn sec" data-a="unsetlock">Retirer le code</button>' : ''}</div>
     <h2>Examens</h2><div class="row"><button class="btn sec" data-a="delex">🗑️ Supprimer l’examen affiché</button></div>
     <h2>Sauvegardes</h2><div class="card"><p class="mut" style="margin-top:0">Les données sont enregistrées automatiquement sur cet ordinateur (<span id="ddir">…</span>). Une sauvegarde automatique est créée à chaque démarrage et toutes les 30 minutes de travail.</p>
-    <div class="row"><button class="btn sec" data-a="bkmake">💾 Créer une sauvegarde maintenant</button><button class="btn sec" data-a="bkdl">⬇️ Télécharger (JSON)</button><button class="btn sec" data-a="opendir">📂 Ouvrir le dossier des données</button></div>
-    <h3 style="margin-top:18px">Copie de sécurité externe</h3>
+    <div class="row"><button class="btn sec" data-a="bkmake">💾 Créer une sauvegarde maintenant</button><button class="btn sec" data-a="bkdl">⬇️ Télécharger (JSON)</button>${(ME && ME.cloud) ? '' : '<button class="btn sec" data-a="opendir">📂 Ouvrir le dossier des données</button>'}</div>
+    ${(ME && ME.cloud) ? '' : `    <h3 style="margin-top:18px">Copie de sécurité externe</h3>
     <p class="mut">Indiquez un dossier sur une clé USB, un disque externe ou un dossier synchronisé : chaque sauvegarde y sera aussi copiée, pour survivre à une panne de l’ordinateur.</p>
-    <div class="row"><input id="extdir" placeholder="Ex. : E:\\Sauvegardes ExamensBlancs" aria-label="Dossier de copie externe" style="flex:1;min-width:240px"><button class="btn sec" data-a="extpick">Choisir…</button><button class="btn pri" data-a="extsave">Enregistrer</button><button class="btn sec" data-a="extnow">Copier maintenant</button></div><div id="extst" class="mut"></div>
+    <div class="row"><input id="extdir" placeholder="Ex. : E:\\Sauvegardes ExamensBlancs" aria-label="Dossier de copie externe" style="flex:1;min-width:240px"><button class="btn sec" data-a="extpick">Choisir…</button><button class="btn pri" data-a="extsave">Enregistrer</button><button class="btn sec" data-a="extnow">Copier maintenant</button></div><div id="extst" class="mut"></div>`}
     <label class="f" style="max-width:420px;margin-top:14px">Charger un fichier de sauvegarde (nouvelle ou ancienne version du site)<input type="file" id="bkf" accept=".json" aria-label="Fichier de sauvegarde"></label>
     <h3 style="margin-top:18px">Sauvegardes disponibles</h3><div id="bklist" class="mut">Chargement…</div></div>
     ${ME && ME.role === 'admin' ? '<h2>Réseau et comptes</h2><div class="card" id="lanbox">Chargement…</div>' : ''}
     <h2>Historique des modifications</h2><div class="scroll"><table><tbody>${S.log.slice(0, 50).map(l => `<tr><td class="mut">${esc(l[0])}</td><td>${esc(l[1])}</td></tr>`).join('') || '<tr><td>Aucune modification enregistrée.</td></tr>'}</tbody></table></div>
-    <div class="row" style="margin-top:22px"><button class="btn del" data-a="quit">⏻ Quitter l’application</button><span class="mut" id="ver"></span></div>`;
+    <div class="row" style="margin-top:22px">${(ME && ME.cloud) ? '' : '<button class="btn del" data-a="quit">⏻ Quitter l’application</button>'}<span class="mut" id="ver"></span></div>`;
 }
 
 async function afterCfg() {
@@ -686,16 +828,24 @@ async function afterCfg() {
   if ($('#lanbox')) { try { loadLan(await (await api('/api/lan')).json()) } catch (e) { $('#lanbox').textContent = e.message } }
   loadBackups();
 }
+let LAN_INFO = {};
 function loadLan(o) {
   const box = $('#lanbox'); if (!box) return;
+  o = LAN_INFO = Object.assign({}, LAN_INFO, o);
   const roleL = { admin: 'Administrateur', saisie: 'Saisie des notes', lecture: 'Lecture seule' };
-  const users = o.users || (o.enabled !== undefined ? [] : []);
-  const head = o.enabled
+  const users = o.users || []; LAN_USERS = users;
+  const subjects = [...new Set(S.cfg.subjects.map(m => m.n))];
+  const head = o.cloud
+    ? '<p>☁️ <b>Serveur en ligne.</b> Les utilisateurs se connectent avec l’adresse de ce site, depuis un navigateur ou l’application Android, en utilisant le compte créé ci-dessous.</p>'
+    : o.enabled
     ? `<p>✅ <b>Mode réseau actif.</b> Les autres ordinateurs du même réseau ouvrent l’adresse ci-dessous dans leur navigateur :</p><p>${(o.urls || []).map(u => `<code>${esc(u)}</code>`).join(' &nbsp; ') || '<span class="mut">(adresse introuvable : vérifiez la connexion réseau)</span>'}</p>${o.local !== false ? '<div class="row"><button class="btn sec" data-a="lanoff">Désactiver le mode réseau</button></div>' : ''}`
     : `<p>Le mode réseau permet à plusieurs ordinateurs de l’établissement (secrétariat, enseignants) de travailler sur les <b>mêmes données</b>, hébergées sur ce poste. Chaque personne a son compte ; les modifications se fusionnent automatiquement.</p><p class="mut">Au premier démarrage, Windows peut demander d’autoriser l’application dans le pare-feu : choisissez « Réseaux privés ». Ce poste doit rester allumé avec l’application ouverte.</p>${o.local !== false ? '<div class="row"><button class="btn pri" data-a="lanon">Activer le mode réseau</button></div>' : ''}`;
   box.innerHTML = head + `<h3 style="margin-top:14px">Comptes</h3>` +
-    (users.length ? `<div class="scroll"><table><tbody>${users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(roleL[u.role] || u.role)}</td><td style="text-align:right"><button class="btn del" data-userdel="${esc(u.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun compte pour le moment.</p>') +
-    `<div class="row" style="margin-top:10px"><input id="un" placeholder="Identifiant" aria-label="Identifiant" style="min-width:150px"><select id="ur" aria-label="Rôle"><option value="saisie">Saisie des notes</option><option value="lecture">Lecture seule</option><option value="admin">Administrateur</option></select><input id="up" type="password" placeholder="Mot de passe (6 car. min.)" aria-label="Mot de passe" style="min-width:200px"><button class="btn pri" data-a="useradd">Créer / modifier</button></div><p class="mut">Pour changer un mot de passe, saisissez le même identifiant avec le nouveau mot de passe. Le poste qui héberge l’application est toujours administrateur, sans connexion.</p>`;
+    (users.length ? `<div class="scroll"><table><tbody>${users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(roleL[u.role] || u.role)}<small>${esc(limitsText(u))}</small></td><td style="text-align:right;white-space:nowrap"><button class="btn sec" data-useredit="${esc(u.name)}">Modifier</button> <button class="btn del" data-userdel="${esc(u.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Aucun compte pour le moment.</p>') +
+    `<h3 style="margin-top:14px" id="uh">Nouveau compte</h3><div class="row"><input id="un" placeholder="Identifiant" aria-label="Identifiant" style="min-width:150px"><select id="ur" aria-label="Rôle"><option value="saisie">Saisie des notes</option><option value="lecture">Lecture seule</option><option value="admin">Administrateur</option></select><input id="up" type="password" placeholder="Mot de passe (6 car. min.)" aria-label="Mot de passe" style="min-width:200px"></div>
+    <div class="lims"><fieldset><legend>Classes autorisées <small>(aucune cochée = toutes)</small></legend>${S.cfg.classes.map(c => `<label><input type="checkbox" class="uc" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</fieldset>
+    <fieldset><legend>Matières modifiables <small>(aucune cochée = toutes)</small></legend>${subjects.map(c => `<label><input type="checkbox" class="us" value="${esc(c)}"> ${esc(c)}</label>`).join('')}</fieldset></div>
+    <div class="row" style="margin-top:8px"><button class="btn pri" data-a="useradd">Enregistrer le compte</button></div><p class="mut">Un compte limité ne voit que ses classes et ne peut modifier que ses matières ; les paramètres, les examens et les sauvegardes restent réservés à l’administrateur. Pour changer un mot de passe, utilisez « Modifier » et saisissez le nouveau. Laissez le mot de passe vide pour ne changer que les limites. Le poste qui héberge l’application est toujours administrateur, sans connexion.</p>`;
 }
 function showExt(o) {
   if ($('#extdir')) $('#extdir').value = o.externalDir || '';
@@ -714,7 +864,7 @@ const CODER_SVG = `<svg class="coder" viewBox="0 0 140 110" role="img" aria-labe
   <ellipse cx="70" cy="104" rx="60" ry="5" fill="rgba(0,0,0,.12)"/>
   <rect x="8" y="88" width="124" height="7" rx="3.5" fill="#8b5e3c"/>
   <rect x="14" y="94" width="6" height="12" rx="2" fill="#6b4529"/><rect x="120" y="94" width="6" height="12" rx="2" fill="#6b4529"/>
-  <path d="M34 88 C34 62 46 56 60 56 C74 56 86 62 86 88 Z" fill="#4f46e5"/>
+  <path d="M34 88 C34 62 46 56 60 56 C74 56 86 62 86 88 Z" fill="#1d4f9c"/>
   <rect x="54" y="48" width="12" height="10" rx="4" fill="#f1c9a5"/>
   <circle cx="60" cy="38" r="15" fill="#f6d3b3"/>
   <path d="M44 36 C44 22 56 20 62 22 C72 20 77 28 76 37 C70 31 58 31 44 36 Z" fill="#2b2b3a"/>
@@ -738,6 +888,7 @@ async function sha(t) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
+const limitsText = u => u.role === 'admin' ? 'Accès complet' : (u.classes && u.classes.length ? 'Classes : ' + u.classes.join(', ') : 'Toutes les classes') + ' · ' + (u.subjects && u.subjects.length ? 'Matières : ' + u.subjects.join(', ') : 'Toutes les matières');
 function renderWho() {
   let w = $('#who');
   if (!w) { w = document.createElement('div'); w.id = 'who'; w.className = 'who np'; $('.top-in').appendChild(w) }
@@ -745,7 +896,8 @@ function renderWho() {
   if (ro) alertBar('ro', '👁 Mode lecture seule : vous pouvez consulter et exporter, mais pas modifier.', 'warn'); else alertBar('ro', '');
   w.innerHTML = UI.login || !ME || (!ME.lan && ME.local) ? '' : ME.local
     ? '<span class="pill ok" title="Les autres postes se connectent à ce poste">🌐 Mode réseau actif</span>'
-    : `<span class="pill">👤 ${esc(ME.user)} · ${esc({ admin: 'administrateur', saisie: 'saisie', lecture: 'lecture' }[ME.role] || ME.role)}</span><button class="btn sec" data-a="logout">Déconnexion</button>`;
+    : `<span class="pill" title="${esc(limitsText(ME))}">👤 ${esc(ME.user)} · ${esc({ admin: 'administrateur', saisie: 'saisie', lecture: 'lecture' }[ME.role] || ME.role)}</span><button class="btn sec" data-a="logout">Déconnexion</button>`;
+  if (window.AndroidApp && window.AndroidApp.changeServer) w.innerHTML += '<button class="btn sec" data-a="srv" title="Changer l’adresse du PC">⚙️</button>';
 }
 function draw() {
   applyTheme(); renderHeader(); renderNav();
@@ -765,6 +917,7 @@ function draw() {
   if (!S.cfg.classes.includes(UI.cls)) UI.cls = S.cfg.classes[0] || '';
   v.classList.remove('enter'); v.innerHTML = VIEWS[UI.tab]() + footerBio(); void v.offsetWidth; v.classList.add('enter');
   animateCounts();
+  if (ME && ME.subjects && ME.subjects.length) document.querySelectorAll('#v input[data-sub]').forEach(i => { if (!canSub(i.dataset.sub)) { i.disabled = true; i.title = 'Matière non autorisée pour votre compte' } });
   if (UI.tab === 'cfg') afterCfg();
   setStatus(dirty ? 'pending' : 'saved');
 }
@@ -775,6 +928,12 @@ function go(tab) {
 
 // ============================================================ téléchargements
 function saveBlob(name, blob) {
+  // Application Android : le pont natif enregistre le fichier dans « Téléchargements »
+  if (window.AndroidApp && window.AndroidApp.saveFile) {
+    const fr = new FileReader();
+    fr.onload = () => { window.AndroidApp.saveFile(name, blob.type || 'application/octet-stream', String(fr.result).split(',')[1] || '') };
+    fr.readAsDataURL(blob); return;
+  }
   const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
@@ -824,6 +983,7 @@ function pdfGeneral() {
     stats: rankStats(L.map(x => x.a)), podium: L.slice(0, 3).map(x => ({ n: x.s.nom + ' (' + x.c + ')', a: f(x.a), v: x.a, r: String(x.g) })) }, 'classement-general');
 }
 function pdfDoc() {
+  if (UI.docT === 'annuel' || UI.docT === 'annuelg') { annualPdf(UI.docT === 'annuelg'); return }
   const rows = docRows(); if (rows.length < 2) { toast('Aucune donnée à exporter', 'warn'); return }
   const head = rows[0], body = rows.slice(1), rank = UI.docT === 'admis' || UI.docT === 'pv';
   const title = { admis: 'Admis et ajournés', pv: 'Procès-verbal des délibérations', releve: 'Relevé de notes', rel1: 'Relevé de notes' }[UI.docT];
@@ -944,6 +1104,21 @@ async function importFile(file) {
     else toast(created + ' nouveau(x), ' + (n - created) + ' mis à jour, ' + cells + ' note(s)' + extra, bad ? 'warn' : 'good', { label: '↩ Annuler', fn: undo });
   } catch (e) { toast(e.message, 'err') }
 }
+function setSig(file, key) {
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 320 / im.width), c = document.createElement('canvas');
+      c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      S.cfg.sigs = S.cfg.sigs || {}; S.cfg.sigs[key] = c.toDataURL('image/png'); logit('Signature importée : ' + (key === '__dir' ? 'directeur' : key.replace(/^t:/, ''))); save(); draw(); toast('Signature importée', 'good');
+    };
+    im.onerror = () => toast('Image illisible', 'err');
+    im.src = r.result;
+  };
+  r.readAsDataURL(file);
+}
 function setLogo(file) {
   if (!file) return;
   const r = new FileReader();
@@ -990,9 +1165,18 @@ document.addEventListener('click', async e => {
   if (d.t) { go(d.t); return }
   if (d.edit) { UI.editId = d.edit; if (UI.tab !== 'eleves') UI.tab = 'eleves'; draw(); return }
   if (d.printOne) { printOne(d.printOne); return }
+  if (d.bc) { const s = byId(d.sid); if (!s) return; s.bc = s.bc || {}; const B = (s.bc[S.cur] = s.bc[S.cur] || {}); B[d.bc] = B[d.bc] === d.v ? '' : d.v; save(); draw(); return }
   if (d.del) {
     const s = byId(d.del); if (!s || !confirm('Supprimer l’élève « ' + s.nom + ' » et toutes ses notes ?')) return;
     snap('suppression de ' + s.nom); logit('Élève supprimé : ' + s.nom); S.students = S.students.filter(x => x.id !== d.del); save(); draw(); toastUndo('Élève supprimé : ' + s.nom); return;
+  }
+  if (d.useredit) {
+    const u = LAN_USERS.find(x => x.name === d.useredit); if (!u) return;
+    $('#un').value = u.name; $('#ur').value = u.role; $('#up').value = '';
+    document.querySelectorAll('.uc').forEach(x => { x.checked = (u.classes || []).includes(x.value) });
+    document.querySelectorAll('.us').forEach(x => { x.checked = (u.subjects || []).includes(x.value) });
+    $('#uh').textContent = 'Modifier le compte « ' + u.name + ' »'; $('#up').focus();
+    return;
   }
   if (d.userdel) {
     if (!confirm('Supprimer le compte « ' + d.userdel + ' » ?')) return;
@@ -1008,6 +1192,7 @@ document.addEventListener('click', async e => {
   switch (d.a) {
     case 'print': print(); break;
     case 'reload': location.reload(); break;
+    case 'srv': if (window.AndroidApp) window.AndroidApp.changeServer(); break;
     case 'login':
       try {
         await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#lgn').value, password: $('#lgp').value }) });
@@ -1026,7 +1211,7 @@ document.addEventListener('click', async e => {
       break;
     case 'useradd':
       try {
-        const r = await (await api('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#un').value, role: $('#ur').value, password: $('#up').value }) })).json();
+        const r = await (await api('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('#un').value, role: $('#ur').value, password: $('#up').value, classes: [...document.querySelectorAll('.uc:checked')].map(x => x.value), subjects: [...document.querySelectorAll('.us:checked')].map(x => x.value) }) })).json();
         toast('Compte enregistré', 'good'); loadLan(r);
       } catch (x) { toast(x.message, 'err') }
       break;
@@ -1092,6 +1277,7 @@ document.addEventListener('click', async e => {
       S.cfg.lock = await sha(p); UI.unlocked = true; logit('Code d’accès défini'); save(); draw(); toast('Code enregistré', 'good'); break;
     }
     case 'unsetlock': S.cfg.lock = ''; logit('Code d’accès retiré'); save(); draw(); break;
+    case 'rmsig': if (S.cfg.sigs) { delete S.cfg.sigs[d.cl]; save(); draw() } break;
     case 'rmlogo': S.cfg.logo = ''; save(); draw(); break;
     case 'bkdl': saveBlob('sauvegarde-examens-blancs-' + new Date().toISOString().slice(0, 10) + '.json', new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' })); break;
     case 'bkmake':
@@ -1110,6 +1296,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.a === 'q') { UI.q = t.value; const pos = t.selectionStart; draw(); const n = $('[data-a=q]'); if (n) { n.focus(); n.setSelectionRange(pos, pos) } return }
+  if (t.dataset.bcin) { const s = byId(t.dataset.sid); if (!s) return; s.bc = s.bc || {}; (s.bc[S.cur] = s.bc[S.cur] || {})[t.dataset.bcin] = t.value; save(); return }
   if (t.dataset.pf) {
     const s = byId(UI.editId); if (!s) return;
     s[t.dataset.pf] = t.value; if (t.dataset.pf !== 'matricule') logit('Fiche élève modifiée : ' + s.nom); save(); return;
@@ -1167,6 +1354,7 @@ document.addEventListener('change', async e => {
   if (d.a === 'exam') { S.cur = t.value; save(); draw(); return }
   if (t.id === 'xl') { await importFile(t.files[0]); t.value = ''; return }
   if (t.id === 'lg') { setLogo(t.files[0]); return }
+  if (t.dataset.sig) { setSig(t.files[0], t.dataset.sig); return }
   if (t.id === 'bkf') {
     const r = new FileReader();
     r.onload = () => { try { loadBackupObject(JSON.parse(r.result), 'Sauvegarde restaurée') } catch (x) { toast('Fichier illisible', 'err') } };
