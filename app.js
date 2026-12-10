@@ -23,7 +23,7 @@ function defaultState() {
   return {
     v: 2,
     cfg: {
-      school: 'Mon établissement', groups: [], dec: [], auto: { on: true, trav: [{ l: 'Félicitations', min: 16 }, { l: 'Encouragements', min: 14 }, { l: 'Tableau d’honneur', min: 12 }, { l: '-', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }], cond: [{ l: 'Très Bonne', min: 16 }, { l: 'Bonne', min: 13 }, { l: 'Acceptable', min: 10 }, { l: 'Médiocre', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }] }, hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
+      school: 'Mon établissement', next: {}, groups: [], dec: [], auto: { on: true, trav: [{ l: 'Félicitations', min: 16 }, { l: 'Encouragements', min: 14 }, { l: 'Tableau d’honneur', min: 12 }, { l: '-', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }], cond: [{ l: 'Très Bonne', min: 16 }, { l: 'Bonne', min: 13 }, { l: 'Acceptable', min: 10 }, { l: 'Médiocre', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }] }, hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
       subjects: [{ n: 'Français', c: 4, cat: 'Littéraires' }, { n: 'Mathématiques', c: 4, cat: 'Scientifiques' }, { n: 'Anglais', c: 2, cat: 'Littéraires' }, { n: 'SVT', c: 2, cat: 'Scientifiques' }, { n: 'PCT', c: 2, cat: 'Scientifiques' }, { n: 'Histoire-Géo', c: 2, cat: 'Littéraires' }],
       categories: [{ name: 'Littéraires', kind: 'normal' }, { name: 'Scientifiques', kind: 'normal' }, { name: 'Facultatives', kind: 'bonus', seuil: null, max: null }, { name: 'Autres', kind: 'normal' }],
       cs: {}, classes: ['3e A', '3e B'], teachers: {}, tit: {},
@@ -44,6 +44,7 @@ function migrate(d) {
   if (d.v === 2) {
     d.cfg = Object.assign({}, base.cfg, d.cfg);
     if (!Array.isArray(d.cfg.groups)) d.cfg.groups = [];
+    if (!d.cfg.next || typeof d.cfg.next !== 'object' || Array.isArray(d.cfg.next)) d.cfg.next = {};
     ['classes', 'subjects', 'categories'].forEach(k => { if (!Array.isArray(d.cfg[k])) d.cfg[k] = base.cfg[k] });
     d.cfg.classes = d.cfg.classes.map(String).filter(Boolean); if (!d.cfg.classes.length) d.cfg.classes = base.cfg.classes;
     ['tit', 'teachers', 'cs', 'sigs'].forEach(k => { if (d.cfg[k] && (typeof d.cfg[k] !== 'object' || Array.isArray(d.cfg[k]))) d.cfg[k] = base.cfg[k] });
@@ -97,7 +98,8 @@ async function api(path, opt = {}) {
 
 let saveTimer = 0, saving = false, dirty = false, REV = null, conflict = false, failCount = 0, mergeTries = 0, BASE = null, ME = null;
 const clone = o => JSON.parse(JSON.stringify(o));
-const isRO = () => !!(ME && ME.role === 'lecture');
+let ARCH = null, LIVE = null; // ARCH : année archivée consultée (lecture seule) ; LIVE : données de l'année en cours mises de côté
+const isRO = () => !!ARCH || !!(ME && ME.role === 'lecture');
 /** Limites du compte : matières modifiables (liste vide = toutes). */
 const canSub = n => !ME || !ME.subjects || !ME.subjects.length || ME.subjects.includes(n);
 let LAN_USERS = [];
@@ -156,7 +158,7 @@ async function mergeWithServer() {
   toast(res.conflicts ? 'Fusionné avec un autre poste (' + res.conflicts + ' modification(s) en conflit : la vôtre a été gardée)' : 'Fusionné avec les modifications d’un autre poste', res.conflicts ? 'warn' : 'good');
 }
 async function poll() {
-  if (!S || conflict || dirty || saving || document.hidden || UI.serverDown || UI.login) return;
+  if (!S || ARCH || conflict || dirty || saving || document.hidden || UI.serverDown || UI.login) return;
   const ae = document.activeElement, editing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
   if (editing && (ae.tagName === 'SELECT' || String(ae.value || '') !== '')) return;
   try {
@@ -833,6 +835,7 @@ function vCfg() {
     ${examSection()}
     <h2>Matières et coefficients</h2><p class="mut" style="margin-top:0">Une ligne par matière : <b>Matière;coefficient;Catégorie</b> (la catégorie est facultative). Exemple : Français;4;Littéraires</p><textarea data-k="subjects" aria-label="Matières">${esc(c.subjects.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('\n'))}</textarea>
     <h2>Catégories de matières</h2><p class="mut" style="margin-top:0">Une ligne par catégorie.<br>• Simple : <b>Littéraires</b><br>• Facultatives en bonus : <b>Facultatives;bonus;10;2</b> — seuls les points au-dessus de 10 comptent (multipliés par le coefficient), avec 2 points au maximum retenus. Laissez le seuil ou le maximum vide pour ne pas en mettre.<br>• Catégorie calculée : <b>Lettres et sciences;calcul;Littéraires*2+Scientifiques*1</b> — moyenne pondérée d’autres catégories.</p><textarea data-k="categories" aria-label="Catégories">${esc(catsText())}</textarea>
+    <h2>Passage en classe supérieure</h2><p class="mut" style="margin-top:0">À la clôture de l’année, les élèves qui ont réussi passent dans la <b>classe suivante dans l’ordre de la liste des classes</b> (6e, puis 5e, puis 4e…). Les élèves de la dernière classe qui réussissent quittent la liste. Pour les cas particuliers (sections parallèles, filières), écrivez une ligne <b>Classe>Classe suivante</b>, par exemple <b>3e A>2nde A</b> ; <b>Tle A></b> (rien après) = la classe termine l’école. Classes actuelles, dans l’ordre : ${esc(c.classes.join(' → '))}</p><textarea data-k="next" rows="3" aria-label="Passages de classe" placeholder="3e A>2nde A">${esc(Object.entries(c.next || {}).map(([a, b]) => a + '>' + b).join('\n'))}</textarea>
     <h2>Classements généraux</h2><p class="mut" style="margin-top:0">Créez un classement, donnez-lui un nom (par exemple « Premier cycle ») et cochez les classes qui sont classées ensemble. Vous pourrez ensuite choisir le classement dans les onglets Général et Documents (classement annuel général). Sans définition, toutes les classes sont classées ensemble.</p><div id="grpbox">${(c.groups || []).map((g, i) => `<fieldset class="lims"><legend><input data-grn="${i}" value="${esc(g.name)}" aria-label="Nom du classement" style="font-weight:700"> <button class="btn del" data-a="delgrp" data-i="${i}">Supprimer</button></legend>${c.classes.map(k => `<label><input type="checkbox" data-grc="${i}" value="${esc(k)}" ${g.classes.includes(k) ? 'checked' : ''}> ${esc(k)}</label>`).join(' ')}</fieldset>`).join('')}<button class="btn sec" data-a="addgrp">➕ Ajouter un classement</button></div>
     <h2>Décision de fin d’année</h2><p class="mut" style="margin-top:0">Une ligne par décision : <b>libellé;moyenne annuelle minimale</b> (sur 20). La première décision dont le seuil est atteint (du plus haut au plus bas) est retenue. Exemple : Admis;10 puis Redouble;0. Elle apparaît dans le classement annuel et sur la ligne « Annuel » du bulletin.</p><textarea data-k="dec" rows="4" aria-label="Décisions de fin d’année">${esc(((c.dec && c.dec.length) ? c.dec : [{ l: 'Admis', min: c.pass }, { l: 'Redouble', min: 0 }]).map(r => r.l + ';' + r.min).join('\n'))}</textarea>
     <h2>Importer les matières et coefficients par classe</h2><p class="mut" style="margin-top:0">Fichier Excel ou CSV, deux présentations possibles :<br>• <b>Liste</b> : colonnes <b>Classe</b>, <b>Matière</b>, <b>Coef</b> (et facultativement <b>Catégorie</b>, <b>Professeur</b>). Une classe vide reprend la classe de la ligne précédente.<br>• <b>Tableau</b> : une colonne <b>Matière</b>, puis une colonne par classe contenant le coefficient (case vide ou 0 = matière non enseignée dans cette classe).<br>Facultatif : une colonne <b>Titulaire</b> renseigne aussi le titulaire de chaque classe. Un aperçu vous est montré avant de valider. Les classes présentes dans le fichier remplacent leur liste de matières ; les autres ne changent pas.</p>
@@ -848,10 +851,14 @@ function vCfg() {
     <h2>Signatures (apposées automatiquement sur les bulletins)</h2><p class="mut" style="margin-top:0">Importez une image de la signature (PNG avec fond transparent de préférence, ou photo sur fond blanc).</p>
     ${[['__dir', 'Directeur' + (c.head ? ' : ' + c.head : '')]].concat((c.classes || []).map(k => [k, 'Titulaire ' + k + ((c.tit || {})[k] ? ' : ' + c.tit[k] : '')])).concat([...new Set(Object.values(c.teachers || {}).filter(Boolean))].map(t => ['t:' + t, 'Enseignant : ' + t])).map(([k, l]) => `<div class="row"><label class="sel">${esc(l)} <input type="file" accept="image/*" data-sig="${esc(k)}" aria-label="Signature ${esc(l)}"></label>${(c.sigs || {})[k] ? `<img src="${(c.sigs || {})[k]}" alt="" style="height:40px;background:#fff;border:1px solid #ccc;border-radius:6px"><button class="btn del" data-a="rmsig" data-cl="${esc(k)}">Retirer</button>` : ''}</div>`).join('')}
     <h2>Logo</h2><div class="row"><input type="file" id="lg" accept="image/*" aria-label="Logo">${c.logo ? `<img src="${c.logo}" alt="Logo" style="height:48px;border-radius:8px"><button class="btn del" data-a="rmlogo">Retirer</button>` : ''}</div>
-    <h2>Classes</h2><textarea data-k="classes" aria-label="Classes">${esc(c.classes.join('\n'))}</textarea>
+    <h2>Classes</h2><p class="mut" style="margin-top:0">Une classe par ligne, <b>dans l’ordre, de la plus basse à la plus haute</b> (6e, 5e, 4e, 3e…) : cet ordre sert au passage en classe supérieure en fin d’année.</p><textarea data-k="classes" aria-label="Classes">${esc(c.classes.join('\n'))}</textarea>
     <h2>Mentions (note minimale ; libellé)</h2><textarea data-k="mentions" aria-label="Mentions">${esc(c.mentions.map(x => x.min + ';' + x.l).join('\n'))}</textarea>
     <h2>Accès</h2><p class="mut" style="margin-top:0">Un code d’accès verrouille l’affichage sur cet ordinateur. Ce n’est pas un chiffrement : il ne remplace pas de vrais comptes.</p><div class="row"><input type="password" id="np" placeholder="Nouveau code" aria-label="Nouveau code"><button class="btn sec" data-a="setlock">Enregistrer le code</button>${c.lock ? '<button class="btn sec" data-a="unsetlock">Retirer le code</button>' : ''}</div>
     <h2>Examens</h2><div class="row"><button class="btn sec" data-a="delex">🗑️ Supprimer l’examen affiché</button></div>
+    <h2>Années scolaires</h2><div class="card"><p class="mut" style="margin-top:0">Année en cours : <b>${esc(c.year)}</b>. À la fin de l’année, « Clôturer » range une copie complète (élèves, notes, bulletins) dans les archives, puis prépare l’année suivante avec les mêmes classes, matières et réglages. Les archives se consultent à tout moment, en lecture seule.</p>
+    <div class="row"><button class="btn pri" data-a="newyear">📦 Clôturer l’année et commencer la suivante</button></div>
+    <h3 style="margin-top:14px">Années archivées</h3><div id="yrlist" class="mut">Chargement…</div>
+    <h3 style="margin-top:14px">Historique d’un élève</h3><div class="row"><input id="hsearch" placeholder="Nom ou prénom de l’élève" aria-label="Rechercher un élève dans toutes les années"><button class="btn sec" data-a="hist">🔎 Rechercher dans toutes les années</button></div><div id="hres" class="mut"></div></div>
     <h2>Sauvegardes</h2><div class="card"><p class="mut" style="margin-top:0">Les données sont enregistrées automatiquement sur cet ordinateur (<span id="ddir">…</span>). Une sauvegarde automatique est créée à chaque démarrage et toutes les 30 minutes de travail.</p>
     <div class="row"><button class="btn sec" data-a="bkmake">💾 Créer une sauvegarde maintenant</button><button class="btn sec" data-a="bkdl">⬇️ Télécharger (JSON)</button>${(ME && ME.cloud) ? '' : '<button class="btn sec" data-a="opendir">📂 Ouvrir le dossier des données</button>'}</div>
     ${(ME && ME.cloud) ? '' : `    <h3 style="margin-top:18px">Copie de sécurité externe</h3>
@@ -872,7 +879,7 @@ async function afterCfg() {
   } catch (e) { /* ignoré */ }
   try { showExt(await (await api('/api/settings')).json()) } catch (e) { /* ignoré */ }
   if ($('#lanbox')) { try { loadLan(await (await api('/api/lan')).json()) } catch (e) { $('#lanbox').textContent = e.message } }
-  loadBackups();
+  loadBackups(); loadYears();
 }
 let LAN_INFO = {};
 function loadLan(o) {
@@ -939,7 +946,8 @@ function renderWho() {
   let w = $('#who');
   if (!w) { w = document.createElement('div'); w.id = 'who'; w.className = 'who np'; $('.top-in').appendChild(w) }
   const ro = isRO(); document.body.classList.toggle('ro', ro);
-  if (ro) alertBar('ro', '👁 Mode lecture seule : vous pouvez consulter et exporter, mais pas modifier.', 'warn'); else alertBar('ro', '');
+  if (ARCH) alertBar('ro', `📚 Archive « ${esc(ARCH.label)} » : consultation en lecture seule. <button class="btn sec" data-a="archexit">↩ Revenir à l’année en cours</button>`, 'warn');
+  else if (ro) alertBar('ro', '👁 Mode lecture seule : vous pouvez consulter et exporter, mais pas modifier.', 'warn'); else alertBar('ro', '');
   w.innerHTML = UI.login || !ME || (!ME.lan && ME.local) ? '' : ME.local
     ? '<span class="pill ok" title="Les autres postes se connectent à ce poste">🌐 Mode réseau actif</span>'
     : `<span class="pill" title="${esc(limitsText(ME))}">👤 ${esc(ME.user)} · ${esc({ admin: 'administrateur', saisie: 'saisie', lecture: 'lecture' }[ME.role] || ME.role)}</span><button class="btn sec" data-a="logout">Déconnexion</button>`;
@@ -1047,6 +1055,7 @@ async function dlBul() {
   saveBlob(('bulletins-' + UI.cls + '-' + curExam().name).replace(/[^\w\-]+/g, '-') + '.html', new Blob([h], { type: 'text/html;charset=utf-8' }));
 }
 /** Ajuste chaque bulletin pour qu'il tienne sur UNE page A4 à l'impression (réduction proportionnelle si nécessaire). */
+fetch('/api/ping').then(r => r.json()).then(o => { const v = document.getElementById('verbadge'); if (v && o.version) v.textContent = 'v' + o.version }).catch(() => {});
 function fitSetup() {
   var W = 190 / 25.4 * 96, H = 277 / 25.4 * 96;
   function fit() {
@@ -1150,13 +1159,101 @@ function subTemplate() {
   saveBlob('matieres-par-classe.csv', new Blob(['\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
 }
 /** Boîte de confirmation avec aperçu (HTML) ; renvoie true si l'utilisateur valide. */
-function confirmBox(html, ok = 'Valider') {
+function confirmBox(html, ok = 'Valider', read) {
   return new Promise(res => {
     const o = document.createElement('div'); o.className = 'cbox';
     o.innerHTML = `<div class="cbx" role="dialog" aria-modal="true">${html}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn sec" data-r="0">Annuler</button><button class="btn pri" data-r="1">${esc(ok)}</button></div></div>`;
-    o.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b || e.target === o) { o.remove(); res(!!b && b.dataset.r === '1') } });
+    o.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b || e.target === o) { const yes = !!b && b.dataset.r === '1', val = yes ? (read ? read(o) : true) : false; o.remove(); res(val) } });
     document.body.appendChild(o); const p = o.querySelector('.pri'); if (p) p.focus();
   });
+}
+// ============================================================ années scolaires
+const nextYear = y => { const m = String(y || '').match(/(\d{4})\D+(\d{4})/); return m ? (+m[1] + 1) + '-' + (+m[2] + 1) : '' };
+async function loadYears() {
+  const box = $('#yrlist'); if (!box) return;
+  try {
+    const l = (await (await api('/api/years')).json()).years;
+    box.innerHTML = l.length ? l.map(b => `<div class="bk-item"><span><b>${esc(b.year || '?')}</b> <span class="mut">· ${b.students} élève(s) · archivée le ${new Date(b.modified).toLocaleDateString('fr-FR')}</span></span><button class="btn sec" data-a="archopen" data-n="${esc(b.name)}" data-y="${esc(b.year || '')}">👁 Consulter</button></div>`).join('') : 'Aucune année archivée pour le moment.';
+  } catch (e) { box.textContent = 'Impossible de lister les archives : ' + e.message }
+}
+async function openArchive(name, label) {
+  try {
+    await flush();
+    const r = await api('/api/years/read', { method: 'POST', body: JSON.stringify({ name }) });
+    const d = migrate(await r.json()); validateState(d);
+    if (!ARCH) LIVE = { S, UI: Object.assign({}, UI), REV, BASE };
+    ARCH = { name, label: label || d.cfg.year }; S = d; BASE = clone(S);
+    UI.tab = 'home'; UI.cls = S.cfg.classes[0] || ''; UI.grp = ''; draw(); scrollTo(0, 0);
+  } catch (e) { toast('Archive illisible : ' + (e.message || e), 'err') }
+}
+function exitArchive() {
+  if (!ARCH || !LIVE) return;
+  S = LIVE.S; REV = LIVE.REV; BASE = LIVE.BASE; Object.assign(UI, LIVE.UI, { tab: 'cfg' }); ARCH = null; LIVE = null; draw();
+}
+/** Classe d'accueil d'un élève qui réussit : exception définie dans les Paramètres, sinon classe suivante dans l'ordre de la liste ; '' = quitte l'établissement. */
+function nextClass(c) {
+  const N = S.cfg.next || {};
+  if (Object.prototype.hasOwnProperty.call(N, c)) return N[c];
+  const i = S.cfg.classes.indexOf(c);
+  return i >= 0 && i < S.cfg.classes.length - 1 ? S.cfg.classes[i + 1] : '';
+}
+async function newYear() {
+  const v = await confirmBox(`<h3 style="margin-top:0">Clôturer l’année ${esc(S.cfg.year)}</h3><p class="mut">Une copie complète de l’année en cours (élèves, notes, appréciations, bulletins) est rangée dans les archives. Les classes, matières, coefficients, enseignants, signatures et réglages sont conservés pour la nouvelle année.</p>
+    <label class="f">Nouvelle année scolaire<input id="nyy" value="${esc(nextYear(S.cfg.year))}"></label>
+    <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="nyk" checked> Garder la liste des élèves (sans leurs notes) : statut « Nouveau » s’ils ont réussi (moyenne annuelle ≥ seuil de réussite), « Ancien » s’ils ont échoué</label>
+    <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="nyp" checked> Faire passer en classe supérieure ceux qui ont réussi ; les redoublants restent dans leur classe</label>
+    <p class="mut" style="margin:6px 0 0">Passages : ${S.cfg.classes.map(c => esc(c) + ' → ' + (nextClass(c) ? esc(nextClass(c)) : '<i>quitte l’établissement</i>')).join(' · ')}.<br>L’ordre vient de la liste des classes dans les Paramètres ; vous pouvez le corriger dans « Passage en classe supérieure ».</p>
+    <p class="mut">Les élèves sans moyenne gardent leur statut actuel. Vous pourrez ensuite changer la classe de chaque élève (passage en classe supérieure) ou en supprimer dans l’onglet Élèves.</p>`, 'Clôturer et démarrer', o => ({ year: o.querySelector('#nyy').value.trim(), keep: o.querySelector('#nyk').checked, promo: o.querySelector('#nyp').checked }));
+  if (!v) return;
+  if (!v.year) { toast('Indiquez la nouvelle année scolaire', 'warn'); return }
+  if (v.year === S.cfg.year && !confirm('La nouvelle année porte le même nom que l’année actuelle. Continuer ?')) return;
+  try {
+    await flush();
+    const j = await (await api('/api/years/archive', { method: 'POST', body: JSON.stringify({ year: S.cfg.year }) })).json();
+    const old = S.cfg.year;
+    S.cfg.year = v.year;
+    const E = perExams(), statut = s => { const m = wAvg(s, E); return m == null ? (s.statut || '') : m >= S.cfg.pass ? 'Nouveau' : 'Ancien' };
+    let moved = 0, stayed = 0, left = 0;
+    const carried = [];
+    if (v.keep) S.students.forEach(s => {
+      const st = statut(s); let cl = s.classe;
+      if (v.promo && st === 'Nouveau') { cl = nextClass(s.classe); if (!cl) { left++; return } if (cl !== s.classe) moved++ } else if (st === 'Ancien') stayed++;
+      if (cl && !S.cfg.classes.includes(cl)) S.cfg.classes.push(cl);
+      carried.push({ id: s.id, matricule: s.matricule, nom: s.nom, classe: cl, sexe: s.sexe || '', statut: st, marks: {}, ap: {}, det: {}, bc: {} });
+    });
+    S.students = carried;
+    S.log = []; S.cur = S.exams[0].id;
+    logit('Nouvelle année scolaire ' + v.year + ' (archive de ' + old + ')'); save(); draw();
+    toast('Année ' + old + ' archivée. Nouvelle année ' + v.year + (v.keep ? ' : ' + moved + ' élève(s) passé(s) en classe supérieure, ' + stayed + ' redoublant(s)' + (left ? ', ' + left + ' sortant(s) retiré(s) de la liste (conservés dans l’archive)' : '') : ''), 'good');
+  } catch (e) { toast('Clôture impossible : ' + (e.message || e), 'err') }
+}
+/** Retrouve un élève dans l'année en cours et dans toutes les archives : moyennes et rangs de chaque période, moyenne annuelle. */
+async function history() {
+  const q = norm(($('#hsearch') || {}).value || ''), out = $('#hres'); if (!q || !out) return;
+  out.textContent = 'Recherche…';
+  try {
+    const sets = [{ d: ARCH && LIVE ? LIVE.S : S, label: ((ARCH && LIVE ? LIVE.S : S).cfg.year || '') + ' (en cours)' }];
+    for (const y of (await (await api('/api/years')).json()).years) {
+      const d = migrate(await (await api('/api/years/read', { method: 'POST', body: JSON.stringify({ name: y.name }) })).json()); sets.push({ d, label: (d.cfg.year || y.year || '?') + ' (archive)' });
+    }
+    const keep = S, rows = [];
+    try {
+      sets.forEach(({ d, label }) => {
+        S = d; validateState(S);
+        const E = perExams();
+        d.students.filter(s => norm(s.nom).includes(q)).forEach(s => {
+          const per = E.map((e, i) => {
+            const a = avg(s, e.id); if (a == null) return '';
+            const R = ranked(s.classe, e.id), me = R.find(z => z.s === s), n = R.filter(z => z.a != null).length;
+            return `${perLabel(e, i)} ${f(a)} (${me && me.r ? me.r : '–'}/${n})`;
+          }).filter(Boolean).join(' · ');
+          const m = wAvg(s, E), all = inCls(s.classe).map(z => wAvg(z, E)).filter(z => z != null);
+          rows.push([label, s.nom, s.classe, per || '–', m == null ? '–' : f(m) + ' (' + rk1(all, m) + '/' + all.length + ')', m == null ? '' : annDecision(m)]);
+        });
+      });
+    } finally { S = keep }
+    out.innerHTML = rows.length ? tb(['Année', 'Élève', 'Classe', 'Périodes : moyenne (rang/effectif)', 'Moyenne annuelle (rang)', 'Décision'], rows.map(r => r.map(esc)), 'rows') : 'Aucun élève trouvé.';
+  } catch (e) { out.textContent = 'Recherche impossible : ' + (e.message || e) }
 }
 /** Importe les matières, coefficients (et catégories / professeurs) par classe depuis un fichier en liste ou en tableau. */
 async function importSubjects(file) {
@@ -1384,6 +1481,10 @@ document.addEventListener('click', async e => {
     case 'addgrp': S.cfg.groups = S.cfg.groups || []; S.cfg.groups.push({ id: 'g-' + uid(), name: 'Classement ' + (S.cfg.groups.length + 1), classes: [] }); save(); draw(); break;
     case 'delgrp': { const g = S.cfg.groups[+d.i]; if (g && confirm('Supprimer le classement « ' + g.name + ' » ?')) { snap('suppression classement'); S.cfg.groups.splice(+d.i, 1); if (UI.grp === g.id) UI.grp = ''; save(); draw() } break }
     case 'subtpl': subTemplate(); break;
+    case 'newyear': newYear(); break;
+    case 'archopen': openArchive(d.n, d.y); break;
+    case 'archexit': exitArchive(); break;
+    case 'hist': history(); break;
     case 'pdfd': pdfDoc(); break;
     case 'dlrx': dlTable('xlsx', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dlrc': dlTable('csv', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
@@ -1527,6 +1628,7 @@ document.addEventListener('change', async e => {
   if (k === 'subjects') c.subjects = lines(t.value).map(l => { const [n, v, cat] = l.split(/[;\t:]/); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n);
   else if (k === 'cs') { c.cs = {}; lines(t.value).forEach(l => { const p = l.split('|').map(x => x.trim()); if (p.length > 1) c.cs[p[0]] = p.slice(1).map(q => { const [n, v, cat] = q.split(';'); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n) }) }
   else if (k === 'groups') { const seen = new Set(); c.groups = lines(t.value).map(l => { const [n, cl] = l.split('|'); const name = (n || '').trim(); let id = 'g-' + norm(name).replace(/ /g, '-'); while (seen.has(id)) id += '-'; seen.add(id); return { id, name, classes: (cl || '').split(/[;,]/).map(x => x.trim()).filter(Boolean) } }).filter(g => g.name && g.classes.length); if (UI.grp && !c.groups.some(g => g.id === UI.grp)) UI.grp = '' }
+  else if (k === 'next') { c.next = {}; lines(t.value).forEach(l => { const i = l.indexOf('>'); if (i > 0) c.next[l.slice(0, i).trim()] = l.slice(i + 1).trim() }) }
   else if (k === 'dec') c.dec = lines(t.value).map(l => { const [n, m] = l.split(';'); return { l: (n || '').trim(), min: num((m || '').replace(',', '.')) || 0 } }).filter(r => r.l)
   else if (k === 'autoOn') { c.auto = c.auto || {}; c.auto.on = t.value === '1' }
   else if (k === 'autoTrav' || k === 'autoCond') { c.auto = c.auto || {}; c.auto[k === 'autoTrav' ? 'trav' : 'cond'] = lines(t.value).map(l => { const [n, m] = l.split(';'); return { l: (n || '').trim(), min: num((m || '').replace(',', '.')) || 0 } }).filter(r => r.l) }

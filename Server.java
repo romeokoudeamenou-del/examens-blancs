@@ -143,7 +143,7 @@ public final class Server {
 
     @SuppressWarnings("unchecked")
     private void api(HttpExchange ex, String path, String m, Who who) throws IOException {
-        boolean adminOnly = Set.of("/api/backups", "/api/backups/create", "/api/backups/restore", "/api/settings", "/api/backups/external", "/api/lan", "/api/users", "/api/users/delete").contains(path);
+        boolean adminOnly = Set.of("/api/backups", "/api/backups/create", "/api/backups/restore", "/api/settings", "/api/backups/external", "/api/years", "/api/years/archive", "/api/years/read", "/api/lan", "/api/users", "/api/users/delete").contains(path);
         if (adminOnly) need(who.admin());
         if (Set.of("/api/quit", "/api/open-data-dir", "/api/pick-dir").contains(path)) need(who.local());
         switch (path) {
@@ -226,6 +226,16 @@ public final class Server {
                     } else r = store.write(bodyText, base);
                     sendJson(ex, 200, Map.of("ok", true, "savedAt", System.currentTimeMillis(), "rev", r));
                 } else sendJson(ex, 405, Map.of("error", "Méthode non autorisée"));
+            }
+            case "/api/years" -> sendJson(ex, 200, Map.of("years", store.listYears()));
+            case "/api/years/archive" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                sendJson(ex, 200, Map.of("ok", true, "name", store.archiveYear(o instanceof Map<?, ?> mm && mm.get("year") != null ? mm.get("year").toString() : "")));
+            }
+            case "/api/years/read" -> {
+                Object o = Json.parse(new String(body(ex), StandardCharsets.UTF_8));
+                String txt = store.readYear(o instanceof Map<?, ?> mm ? String.valueOf(mm.get("name")) : null);
+                send(ex, 200, MIME.get("json"), txt.getBytes(StandardCharsets.UTF_8));
             }
             case "/api/backups" -> sendJson(ex, 200, Map.of("backups", store.listBackups()));
             case "/api/backups/create" -> sendJson(ex, 200, Map.of("ok", true, "name", store.createManualBackup()));

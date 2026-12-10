@@ -27,6 +27,7 @@ public final class Store {
     private final Path dir;
     private final Path state;
     private final Path backups;
+    private final Path years;
     private long lastAutoBackup = 0;
     private long rev = 1;
     private int lastStudents = -1;
@@ -43,7 +44,9 @@ public final class Store {
         this.dir = dir;
         this.state = dir.resolve("state.json");
         this.backups = dir.resolve("backups");
+        this.years = dir.resolve("annees");
         Files.createDirectories(backups);
+        Files.createDirectories(years);
         loadSettings();
     }
 
@@ -154,6 +157,56 @@ public final class Store {
                 pruneAuto();
             }
         } catch (IOException ignored) { }
+    }
+
+    // ------------------------------------------------------------------ années scolaires archivées
+
+    private static String slug(String s) {
+        String t = java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replaceAll("[^A-Za-z0-9_-]+", "-").replaceAll("^-+|-+$", "");
+        return t.isEmpty() ? "annee" : (t.length() > 40 ? t.substring(0, 40) : t);
+    }
+
+    /** Range une copie complète des données actuelles dans le dossier des années archivées. */
+    public synchronized String archiveYear(String label) throws IOException {
+        if (!Files.exists(state)) throw new IOException("Aucune donnée à archiver pour le moment");
+        String base = slug(label), name = base + "--" + LocalDateTime.now().format(STAMP) + ".json";
+        Path target = years.resolve(name);
+        int n = 1;
+        while (Files.exists(target)) { name = base + "--" + LocalDateTime.now().format(STAMP) + "-" + (n++) + ".json"; target = years.resolve(name); }
+        Files.copy(state, target);
+        mirror(target);
+        return name;
+    }
+
+    @SuppressWarnings("unchecked")
+    public synchronized List<Map<String, Object>> listYears() throws IOException {
+        List<Path> all;
+        try (Stream<Path> s = Files.list(years)) { all = s.filter(p -> p.getFileName().toString().endsWith(".json")).collect(java.util.stream.Collectors.toList()); }
+        all.sort(Comparator.comparing((Path p) -> p.getFileName().toString()).reversed());
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Path p : all) {
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("name", p.getFileName().toString());
+            o.put("size", Files.size(p));
+            o.put("modified", Files.getLastModifiedTime(p).toMillis());
+            try {
+                Object j = Json.parse(Files.readString(p, StandardCharsets.UTF_8));
+                if (j instanceof Map<?, ?> m) {
+                    Object cfg = m.get("cfg");
+                    o.put("year", cfg instanceof Map<?, ?> c && c.get("year") != null ? c.get("year").toString() : "");
+                    Object st = m.get("students");
+                    o.put("students", st instanceof List<?> l ? l.size() : 0);
+                }
+            } catch (Exception e) { o.put("year", "(illisible)"); o.put("students", 0); }
+            out.add(o);
+        }
+        return out;
+    }
+
+    public synchronized String readYear(String name) throws IOException {
+        Path src = years.resolve(name == null ? "" : name).normalize();
+        if (!src.startsWith(years) || !Files.isRegularFile(src)) throw new IOException("Archive introuvable");
+        return Files.readString(src, StandardCharsets.UTF_8);
     }
 
     public synchronized String createManualBackup() throws IOException {

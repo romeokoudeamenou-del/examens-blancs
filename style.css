@@ -332,3 +332,4 @@ input:disabled.n{background:repeating-linear-gradient(135deg,transparent 0 6px,r
 
 .cbox{position:fixed;inset:0;background:rgba(10,20,40,.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}
 .cbx{background:var(--card);color:var(--ink);border-radius:14px;padding:18px;max-width:720px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+#verbadge{color:#fff;opacity:.75;font-size:11px;align-self:flex-end;margin-left:4px;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:1px 7px}

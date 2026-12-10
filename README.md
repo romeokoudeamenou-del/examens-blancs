@@ -37,6 +37,12 @@ Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
 - **Limites de travail par compte** (Paramètres → Réseau et comptes) : pour chaque utilisateur, classes visibles et matières modifiables. Le serveur filtre ce que le compte lit et refuse toute écriture hors de ses droits (autre classe, autre matière, paramètres, examens, suppression d'élèves).
 - **Application Android (APK)** : dossier `android/`. Le workflow `build-android.yml` assemble le projet Gradle à partir des fichiers `android-*.txt` et produit `Examens_Blancs.apk` (signé avec `examens.keystore`, ce qui permet les mises à jour par-dessus). L'application affiche le serveur du PC ; les données restent sur le PC. Les exports (PDF, Excel) sont enregistrés dans « Téléchargements ».
 
+## Nouveautés 1.7 (1.7.2)
+
+- **Années scolaires** (Paramètres) : « Clôturer l'année » archive une copie complète (élèves, notes, bulletins) et prépare l'année suivante avec les mêmes classes, matières et réglages ; les archives se consultent en lecture seule (bulletins, classements, documents) ; l'historique d'un élève retrouve ses moyennes et rangs dans toutes les années.
+- À la clôture : statut Nouveau (réussite) / Ancien (échec) et passage automatique en classe supérieure selon l'ordre des classes (exceptions réglables).
+- Numéro de version affiché à côté du titre.
+
 ## Nouveautés 1.6
 
 - **Bulletin sur une seule page A4**, quel que soit le nombre de matières (réduction automatique à l'impression et dans le fichier HTML téléchargé).
