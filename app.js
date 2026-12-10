@@ -23,7 +23,7 @@ function defaultState() {
   return {
     v: 2,
     cfg: {
-      school: 'Mon établissement', auto: { on: true, trav: [{ l: 'Félicitations', min: 16 }, { l: 'Encouragements', min: 14 }, { l: 'Tableau d’honneur', min: 12 }, { l: '-', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }], cond: [{ l: 'Très Bonne', min: 16 }, { l: 'Bonne', min: 13 }, { l: 'Acceptable', min: 10 }, { l: 'Médiocre', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }] }, hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
+      school: 'Mon établissement', groups: [], dec: [], auto: { on: true, trav: [{ l: 'Félicitations', min: 16 }, { l: 'Encouragements', min: 14 }, { l: 'Tableau d’honneur', min: 12 }, { l: '-', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }], cond: [{ l: 'Très Bonne', min: 16 }, { l: 'Bonne', min: 13 }, { l: 'Acceptable', min: 10 }, { l: 'Médiocre', min: 8 }, { l: 'Avertissement', min: 5 }, { l: 'Blâme', min: 0 }] }, hdr: 'MINISTÈRE DE L’ÉDUCATION NATIONALE', devise: '', addr: '', pays: 'RÉPUBLIQUE TOGOLAISE|Travail-Liberté-Patrie', year: '2026-2027', max: 20, pass: 10, head: '', logo: '', lock: '',
       subjects: [{ n: 'Français', c: 4, cat: 'Littéraires' }, { n: 'Mathématiques', c: 4, cat: 'Scientifiques' }, { n: 'Anglais', c: 2, cat: 'Littéraires' }, { n: 'SVT', c: 2, cat: 'Scientifiques' }, { n: 'PCT', c: 2, cat: 'Scientifiques' }, { n: 'Histoire-Géo', c: 2, cat: 'Littéraires' }],
       categories: [{ name: 'Littéraires', kind: 'normal' }, { name: 'Scientifiques', kind: 'normal' }, { name: 'Facultatives', kind: 'bonus', seuil: null, max: null }, { name: 'Autres', kind: 'normal' }],
       cs: {}, classes: ['3e A', '3e B'], teachers: {}, tit: {},
@@ -43,6 +43,7 @@ function migrate(d) {
   if (!d || typeof d !== 'object') return base;
   if (d.v === 2) {
     d.cfg = Object.assign({}, base.cfg, d.cfg);
+    if (!Array.isArray(d.cfg.groups)) d.cfg.groups = [];
     ['classes', 'subjects', 'categories'].forEach(k => { if (!Array.isArray(d.cfg[k])) d.cfg[k] = base.cfg[k] });
     d.cfg.classes = d.cfg.classes.map(String).filter(Boolean); if (!d.cfg.classes.length) d.cfg.classes = base.cfg.classes;
     ['tit', 'teachers', 'cs', 'sigs'].forEach(k => { if (d.cfg[k] && (typeof d.cfg[k] !== 'object' || Array.isArray(d.cfg[k]))) d.cfg[k] = base.cfg[k] });
@@ -333,13 +334,34 @@ function ranked(c, e = S.cur) {
   return o.concat(l.filter(x => x.a == null).sort((a, b) => a.s.nom.localeCompare(b.s.nom)));
 }
 const mention = a => a == null ? '' : (S.cfg.mentions.slice().sort((x, y) => y.min - x.min).find(m => a >= m.min) || { l: '' }).l;
+/** Moyenne annuelle pondérée : chaque période compte selon son « poids » (réglable, 1 par défaut). */
+const wOf = e => { const w = +(e.p && e.p.wA); return w >= 0 && isFinite(w) && e.p && e.p.wA !== undefined ? w : 1 };
+function wAvg(s, E) {
+  let t = 0, w = 0;
+  E.forEach(e => { const a = avg(s, e.id); if (a != null && wOf(e) > 0) { t += a * wOf(e); w += wOf(e) } });
+  return w ? t / w : null;
+}
+/** Décision de fin d'année d'après la moyenne annuelle et les seuils des Paramètres. */
+function annDecision(m) {
+  if (m == null) return '';
+  const D = Array.isArray(S.cfg.dec) && S.cfg.dec.length ? S.cfg.dec : [{ l: 'Admis', min: S.cfg.pass }, { l: 'Redouble', min: 0 }];
+  const k = S.cfg.max / 20, hit = D.slice().sort((u, v) => v.min - u.min).find(r => m >= r.min * (D === S.cfg.dec ? k : 1));
+  return hit ? hit.l : '';
+}
 const decision = a => a == null ? 'Non noté' : a >= S.cfg.pass ? 'Admis' : 'Ajourné';
 const vals = (c, n) => inCls(c).map(s => mk(s, n)).filter(v => v != null);
 const teacher = (c, n) => (S.cfg.teachers && S.cfg.teachers[c + '|' + n]) || '';
 const rk = r => r ? r + (r === 1 ? 'er' : 'e') : '–';
-function allRanked() {
+/** Classements généraux : groupes de classes définis dans les Paramètres (UI.grp = identifiant du groupe choisi, vide = toutes les classes). */
+const genGroups = () => (Array.isArray(S.cfg.groups) ? S.cfg.groups : []).filter(g => g && g.name && Array.isArray(g.classes));
+const genGroup = () => genGroups().find(g => g.id === UI.grp) || null;
+const genClasses = () => { const g = genGroup(); return g ? g.classes.filter(c => S.cfg.classes.includes(c)) : S.cfg.classes };
+const genName = () => { const g = genGroup(); return g ? g.name : 'Toutes les classes' };
+const genSlug = () => { const g = genGroup(); return g ? '-' + norm(g.name).replace(/ /g, '-') : '' };
+const grpPick = () => genGroups().length ? `<label class="sel np">Classement général <select data-a="grp"><option value="">Toutes les classes</option>${genGroups().map(g => `<option value="${esc(g.id)}" ${g.id === UI.grp ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>` : '';
+function allRanked(cl = genClasses()) {
   const o = [];
-  S.cfg.classes.forEach(c => ranked(c).forEach(x => { if (x.a != null) o.push(Object.assign(x, { c })) }));
+  cl.forEach(c => ranked(c).forEach(x => { if (x.a != null) o.push(Object.assign(x, { c })) }));
   o.sort((a, b) => b.a - a.a);
   o.forEach((x, i) => x.g = i && Math.abs(x.a - o[i - 1].a) < 1e-9 ? o[i - 1].g : i + 1);
   return o;
@@ -439,7 +461,7 @@ const header2 = () => `<h2 style="margin-top:0">${esc(S.cfg.school)} · ${esc(cu
 
 // ============================================================ vues
 function vHome() {
-  const ex = curExam(), all = allRanked(), total = S.students.length, A = all.map(x => x.a);
+  const ex = curExam(), all = allRanked(S.cfg.classes), total = S.students.length, A = all.map(x => x.a);
   const h = new Date().getHours();
   const hero = `<section class="hero"><div><h2>${h < 18 ? 'Bonjour' : 'Bonsoir'} 👋</h2><div class="mut">${esc(S.cfg.school)} · ${esc(ex.name)} · ${esc(S.cfg.year)}</div></div>
     <div class="row np" style="margin:0"><button class="btn pri" data-t="notes">✏️ Saisir les notes</button><button class="btn sec" data-t="rang">🏆 Classement</button><button class="btn sec" data-t="bul">🧾 Bulletins</button></div></section>`;
@@ -526,10 +548,10 @@ function vRang() {
 
 function vGen() {
   const o = allRanked();
-  if (!o.length) return '<p class="empty">Saisissez des notes pour voir le classement général.</p>';
-  const cmp = S.cfg.classes.map(c => { const A = ranked(c).filter(x => x.a != null).map(x => x.a); return A.length ? [c, A.length, f(mean(A)), f(Math.max(...A)), Math.round(100 * A.filter(a => a >= S.cfg.pass).length / A.length) + ' %'] : null }).filter(Boolean);
-  return `<div class="row np">${printBtn('<button class="btn pri" data-a="pdfg">📄 PDF</button><button class="btn sec" data-a="dlx">⬇️ Excel</button><button class="btn sec" data-a="dlc">⬇️ CSV</button>')}</div>
-    <h2 style="margin-top:0">${esc(curExam().name)} : classement général</h2>
+  if (!o.length) return grpPick() + '<p class="empty">' + (genGroups().length && !genClasses().length ? 'Ce classement ne contient aucune classe existante : vérifiez les Paramètres.' : 'Saisissez des notes pour voir le classement général.') + '</p>';
+  const cmp = genClasses().map(c => { const A = ranked(c).filter(x => x.a != null).map(x => x.a); return A.length ? [c, A.length, f(mean(A)), f(Math.max(...A)), Math.round(100 * A.filter(a => a >= S.cfg.pass).length / A.length) + ' %'] : null }).filter(Boolean);
+  return `<div class="row np">${grpPick()}${printBtn('<button class="btn pri" data-a="pdfg">📄 PDF</button><button class="btn sec" data-a="dlx">⬇️ Excel</button><button class="btn sec" data-a="dlc">⬇️ CSV</button>')}</div>
+    <h2 style="margin-top:0">${esc(curExam().name)} : classement général${genGroup() ? ' – ' + esc(genName()) : ''}</h2>${genGroup() ? '<p class="mut" style="margin-top:0">Classes : ' + esc(genClasses().join(', ')) + '</p>' : ''}
     <div class="scroll"><table class="rows"><thead><tr><th>Rang</th><th>Élève</th><th>Classe</th><th>Rang en classe</th><th>Moyenne</th><th>Mention</th></tr></thead><tbody>${o.map((x, i) => `<tr style="--i:${i}"><td class="b">${x.g}</td><td>${esc(x.s.nom)}</td><td>${esc(x.c)}</td><td>${x.r}</td><td class="b ${x.a >= S.cfg.pass ? 'ok' : 'ko'}">${f(x.a)}</td><td><span class="tag ${x.a >= S.cfg.pass ? 'ok' : 'ko'}">${esc(mention(x.a))}</span></td></tr>`).join('')}</tbody></table></div>
     <h2>Comparaison des classes</h2>${tb(['Classe', 'Notés', 'Moyenne', 'Meilleure', 'Admis'], cmp, 'rows')}`;
 }
@@ -700,10 +722,10 @@ function bul(x, n) {
   }).join('');
   let annual = '';
   if (per && sameT.length > 1) {
-    const mine = sameT.map(e => avg(s, e.id)).filter(v => v != null);
+    const mine = sameT.filter(e => avg(s, e.id) != null);
     if (mine.length > 1) {
-      const am = z => { const q = sameT.map(e => avg(z, e.id)).filter(v => v != null); return q.length ? mean(q) : null };
-      const mv = mean(mine); annual = `<tr class="gs"><td>Annuel</td><td></td><td>${f(mv)}</td><td>${rk1(cls.map(am).filter(v => v != null), mv)}</td></tr>`;
+      const mv = wAvg(s, sameT), complete = mine.length === sameT.length;
+      annual = `<tr class="gs"><td>Annuel</td><td></td><td>${f(mv)}</td><td>${rk1(cls.map(z => wAvg(z, sameT)).filter(v => v != null), mv)}</td></tr>` + (complete ? `<tr><td colspan="4" class="b">Décision de fin d’année : ${esc(annDecision(mv))}</td></tr>` : '');
     }
   }
   const A = ranked(cl).filter(z => z.a != null).map(z => z.a);
@@ -733,23 +755,22 @@ const perLabel = (e, i) => (e.type === 'semestre' ? 'S' : e.type === 'trimestre'
 /** Classement annuel : moyenne de chaque période, rang obtenu dans la classe à chaque période, moyenne annuelle (moyenne des périodes) et rang annuel. */
 function annualData(general) {
   const E = perExams(), L = [];
-  (general ? S.cfg.classes : [UI.cls]).forEach(c => {
+  (general ? genClasses() : [UI.cls]).forEach(c => {
     const R = E.map(e => ranked(c, e.id));
     inCls(c).forEach(s => {
       const avs = E.map(e => avg(s, e.id)), rks = R.map(r => { const x = r.find(z => z.s === s); return x && x.a != null ? x.r : null });
-      const v = avs.filter(a => a != null);
-      L.push({ s, c, avs, rks, m: v.length ? mean(v) : null, g: null, rc: null });
+      L.push({ s, c, avs, rks, m: wAvg(s, E), g: null, rc: null });
     });
   });
   const rankAll = (arr, key) => { const o = arr.filter(x => x.m != null).sort((a, b) => b.m - a.m); o.forEach((x, i) => x[key] = i && Math.abs(x.m - o[i - 1].m) < 1e-9 ? o[i - 1][key] : i + 1) };
-  rankAll(L, 'g'); S.cfg.classes.forEach(c => rankAll(L.filter(x => x.c === c), 'rc'));
+  rankAll(L, 'g'); (general ? genClasses() : [UI.cls]).forEach(c => rankAll(L.filter(x => x.c === c), 'rc'));
   L.sort((a, b) => (a.m == null) - (b.m == null) || (a.g || 0) - (b.g || 0) || a.s.nom.localeCompare(b.s.nom));
   return { E, L };
 }
 function annualRows(general) {
   const { E, L } = annualData(general), r2 = v => v == null ? '' : Math.round(v * 100) / 100;
   const head = ['Rang', 'Élève', ...(general ? ['Classe', 'Rang cl.'] : []), ...E.flatMap((e, i) => [perLabel(e, i) + ' Moy.', perLabel(e, i) + ' Rang']), 'Moy. annuelle', 'Décision'];
-  return [head].concat(L.map(x => [x.g || '', x.s.nom, ...(general ? [x.c, x.rc || ''] : []), ...x.avs.flatMap((a, i) => [r2(a), x.rks[i] || '']), r2(x.m), x.m == null ? '' : decision(x.m)]));
+  return [head].concat(L.map(x => [x.g || '', x.s.nom, ...(general ? [x.c, x.rc || ''] : []), ...x.avs.flatMap((a, i) => [r2(a), x.rks[i] || '']), r2(x.m), x.m == null ? '' : annDecision(x.m)]));
 }
 function annualFmt(rw, general) {
   const off = general ? 4 : 2, nP = rw[0].length - off - 2;
@@ -760,10 +781,10 @@ function annualPdf(general) {
   if (!R.length) { toast('Aucune moyenne à exporter', 'warn'); return }
   const rows = annualRows(general), head = rows[0], nP = E.length * 2, off = general ? 4 : 2;
   const columns = head.map((h, i) => i === 0 ? { h, w: 1.1, a: 'c' } : i === 1 ? { h, w: 3.3, a: 'l', b: true } : i < off ? { h, w: 1.3, a: 'c' } : i < off + nP ? { h, w: 1.15, a: 'c' } : i === off + nP ? { h: 'Moy. annuelle', w: 2.1, a: 'r', b: true } : { h, w: 1.6, a: 'c' });
-  dlPdf({ title: general ? 'Classement annuel général' : 'Classement annuel de la classe', subtitle: (general ? 'Toutes les classes' : UI.cls) + ' · ' + E.map((e, i) => perLabel(e, i) + ' = ' + e.name).join(' · ') + ' · ' + S.cfg.year,
+  dlPdf({ title: general ? 'Classement annuel général' + (genGroup() ? ' – ' + genName() : '') : 'Classement annuel de la classe', subtitle: (general ? (genGroup() ? genClasses().join(', ') : 'Toutes les classes') : UI.cls) + ' · ' + E.map((e, i) => perLabel(e, i) + ' = ' + e.name).join(' · ') + ' · ' + S.cfg.year,
     columns, rows: annualFmt(rows, general).map(r => r.map(v => v === '–' ? '' : v)),
     vals: L.map(x => x.m), barCol: -1, pillCol: head.length - 1, toned: true, medals: true, stats: rankStats(R.map(x => x.m)),
-    podium: R.slice(0, 3).map(x => ({ n: x.s.nom + (general ? ' (' + x.c + ')' : ''), a: f(x.m), v: x.m, r: String(x.g) })) }, 'classement-annuel-' + (general ? 'general' : UI.cls));
+    podium: R.slice(0, 3).map(x => ({ n: x.s.nom + (general ? ' (' + x.c + ')' : ''), a: f(x.m), v: x.m, r: String(x.g) })) }, 'classement-annuel-' + (general ? 'general' + genSlug() : UI.cls));
 }
 function docRows() {
   if (UI.docT === 'annuel' || UI.docT === 'annuelg') return annualRows(UI.docT === 'annuelg');
@@ -779,7 +800,7 @@ function vDoc() {
   const line = x => [x.r || '–', x.s.nom, f(x.a), mention(x.a)], H = ['Rang', 'Élève', 'Moyenne', 'Mention'];
   let b;
   if (UI.docT === 'rel1') b = R.map(x => `<section class="bul"><div class="top"><div><h3>${esc(S.cfg.school)}</h3><div>${esc(curExam().name)} · ${esc(S.cfg.year)}</div></div><div style="text-align:right"><h3>Relevé de notes</h3><div>${esc(x.s.nom)} · ${esc(UI.cls)}</div></div></div>${tb(['Matière', 'Coef.', 'Note'], sb.map(m => { const v = mk(x.s, m.n); return [m.n, m.c, v == null ? 'abs.' : f(v)] }))}<p>Moyenne générale : <b>${f(x.a)}</b> / ${S.cfg.max}</p></section>`).join('');
-  else if (UI.docT === 'annuel' || UI.docT === 'annuelg') { const rw = annualRows(UI.docT === 'annuelg'); b = `<h3>${UI.docT === 'annuelg' ? 'Classement annuel général' : 'Classement annuel – ' + esc(UI.cls)}</h3><p class="mut">Moyenne annuelle = moyenne des moyennes des périodes (${perExams().map((e, i) => perLabel(e, i) + ' = ' + esc(e.name)).join(' · ')}). « Rang » d’une période = rang dans la classe.</p>` + tb(rw[0], annualFmt(rw, UI.docT === 'annuelg'), 'rows') }
+  else if (UI.docT === 'annuel' || UI.docT === 'annuelg') { const rw = annualRows(UI.docT === 'annuelg'); b = (UI.docT === 'annuelg' ? grpPick() : '') + `<h3>${UI.docT === 'annuelg' ? 'Classement annuel général' + (genGroup() ? ' – ' + esc(genName()) : '') : 'Classement annuel – ' + esc(UI.cls)}</h3><p class="mut">Moyenne annuelle = moyenne des moyennes des périodes (${perExams().map((e, i) => perLabel(e, i) + ' = ' + esc(e.name)).join(' · ')}). « Rang » d’une période = rang dans la classe.</p>` + tb(rw[0], annualFmt(rw, UI.docT === 'annuelg'), 'rows') }
   else if (UI.docT === 'releve') b = '<h3>Relevé de notes</h3>' + tb(['Élève', ...sb.map(m => m.n), 'Moyenne'], R.map(x => [x.s.nom, ...sb.map(m => { const v = mk(x.s, m.n); return v == null ? '–' : f(v) }), f(x.a)]), 'rows');
   else if (UI.docT === 'pv') b = `<h3>Procès-verbal des délibérations</h3><p>Classe ${esc(UI.cls)} : ${A.length} élève(s) noté(s), moyenne de classe ${A.length ? f(mean(A.map(x => x.a))) : '–'}, ${ad.length} admis, ${A.length - ad.length} ajourné(s) (seuil ${S.cfg.pass}/${S.cfg.max}).</p>` + tb(['Rang', 'Élève', 'Moyenne', 'Décision'], R.map(x => [x.r || '–', x.s.nom, f(x.a), decision(x.a)]), 'rows') + sig2(UI.cls);
   else b = `<h3>Admis (${ad.length})</h3>` + tb(H, ad.map(line), 'rows') + `<h3 style="margin-top:18px">Ajournés (${A.length - ad.length})</h3>` + tb(H, A.filter(x => x.a < S.cfg.pass).map(line), 'rows');
@@ -801,9 +822,9 @@ function vEleves() {
 
 function examSection() {
   const ex = curExam(), p = ex.p, per = ex.type !== 'blanc';
-  const inp = (k, label) => `<label class="f">${label}<input data-xk="${k}" inputmode="decimal" value="${p[k]}"></label>`;
+  const inp = (k, label) => `<label class="f">${label}<input data-xk="${k}" inputmode="decimal" value="${p[k] ?? 1}"></label>`;
   const opt = (v, l) => `<option value="${v}" ${ex.type === v ? 'selected' : ''}>${l}</option>`;
-  return `<h2>Type et calcul de « ${esc(ex.name)} »</h2><div class="grid"><label class="f">Type d’examen<select data-xk="type">${opt('blanc', 'Examen blanc')}${opt('trimestre', 'Trimestre (bulletin)')}${opt('semestre', 'Semestre (bulletin)')}</select></label>${per ? `${inp('nbI', 'Nombre d’interrogations')}${inp('nbD', 'Nombre de devoirs')}<label class="f">Composition<select data-xk="compo"><option value="1" ${p.compo ? 'selected' : ''}>Oui</option><option value="0" ${!p.compo ? 'selected' : ''}>Non</option></select></label>${inp('wI', 'Poids de la moyenne des interrogations')}${inp('wD', 'Poids de chaque devoir')}${p.compo ? inp('wCl', 'Poids de la moyenne de classe') + inp('wCo', 'Poids de la composition') : ''}` : ''}</div>
+  return `<h2>Type et calcul de « ${esc(ex.name)} »</h2><div class="grid"><label class="f">Type d’examen<select data-xk="type">${opt('blanc', 'Examen blanc')}${opt('trimestre', 'Trimestre (bulletin)')}${opt('semestre', 'Semestre (bulletin)')}</select></label>${per ? `${inp('wA', 'Poids dans la moyenne annuelle')}${inp('nbI', 'Nombre d’interrogations')}${inp('nbD', 'Nombre de devoirs')}<label class="f">Composition<select data-xk="compo"><option value="1" ${p.compo ? 'selected' : ''}>Oui</option><option value="0" ${!p.compo ? 'selected' : ''}>Non</option></select></label>${inp('wI', 'Poids de la moyenne des interrogations')}${inp('wD', 'Poids de chaque devoir')}${p.compo ? inp('wCl', 'Poids de la moyenne de classe') + inp('wCo', 'Poids de la composition') : ''}` : ''}</div>
     <p class="mut">${per ? '<b>Formule :</b> ' + esc(formulaText(p)) : 'Examen blanc : une note par matière. La moyenne générale utilise les coefficients des matières et les règles de catégories ci-dessous.'}</p>`;
 }
 function vCfg() {
@@ -812,6 +833,11 @@ function vCfg() {
     ${examSection()}
     <h2>Matières et coefficients</h2><p class="mut" style="margin-top:0">Une ligne par matière : <b>Matière;coefficient;Catégorie</b> (la catégorie est facultative). Exemple : Français;4;Littéraires</p><textarea data-k="subjects" aria-label="Matières">${esc(c.subjects.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('\n'))}</textarea>
     <h2>Catégories de matières</h2><p class="mut" style="margin-top:0">Une ligne par catégorie.<br>• Simple : <b>Littéraires</b><br>• Facultatives en bonus : <b>Facultatives;bonus;10;2</b> — seuls les points au-dessus de 10 comptent (multipliés par le coefficient), avec 2 points au maximum retenus. Laissez le seuil ou le maximum vide pour ne pas en mettre.<br>• Catégorie calculée : <b>Lettres et sciences;calcul;Littéraires*2+Scientifiques*1</b> — moyenne pondérée d’autres catégories.</p><textarea data-k="categories" aria-label="Catégories">${esc(catsText())}</textarea>
+    <h2>Classements généraux</h2><p class="mut" style="margin-top:0">Créez un classement, donnez-lui un nom (par exemple « Premier cycle ») et cochez les classes qui sont classées ensemble. Vous pourrez ensuite choisir le classement dans les onglets Général et Documents (classement annuel général). Sans définition, toutes les classes sont classées ensemble.</p><div id="grpbox">${(c.groups || []).map((g, i) => `<fieldset class="lims"><legend><input data-grn="${i}" value="${esc(g.name)}" aria-label="Nom du classement" style="font-weight:700"> <button class="btn del" data-a="delgrp" data-i="${i}">Supprimer</button></legend>${c.classes.map(k => `<label><input type="checkbox" data-grc="${i}" value="${esc(k)}" ${g.classes.includes(k) ? 'checked' : ''}> ${esc(k)}</label>`).join(' ')}</fieldset>`).join('')}<button class="btn sec" data-a="addgrp">➕ Ajouter un classement</button></div>
+    <h2>Décision de fin d’année</h2><p class="mut" style="margin-top:0">Une ligne par décision : <b>libellé;moyenne annuelle minimale</b> (sur 20). La première décision dont le seuil est atteint (du plus haut au plus bas) est retenue. Exemple : Admis;10 puis Redouble;0. Elle apparaît dans le classement annuel et sur la ligne « Annuel » du bulletin.</p><textarea data-k="dec" rows="4" aria-label="Décisions de fin d’année">${esc(((c.dec && c.dec.length) ? c.dec : [{ l: 'Admis', min: c.pass }, { l: 'Redouble', min: 0 }]).map(r => r.l + ';' + r.min).join('\n'))}</textarea>
+    <h2>Importer les matières et coefficients par classe</h2><p class="mut" style="margin-top:0">Fichier Excel ou CSV, deux présentations possibles :<br>• <b>Liste</b> : colonnes <b>Classe</b>, <b>Matière</b>, <b>Coef</b> (et facultativement <b>Catégorie</b>, <b>Professeur</b>). Une classe vide reprend la classe de la ligne précédente.<br>• <b>Tableau</b> : une colonne <b>Matière</b>, puis une colonne par classe contenant le coefficient (case vide ou 0 = matière non enseignée dans cette classe).<br>Facultatif : une colonne <b>Titulaire</b> renseigne aussi le titulaire de chaque classe. Un aperçu vous est montré avant de valider. Les classes présentes dans le fichier remplacent leur liste de matières ; les autres ne changent pas.</p>
+    <div class="row"><button class="btn sec" data-a="subtpl">⬇️ Télécharger un modèle (avec votre configuration actuelle)</button>
+    <label class="btn sec">📥 Importer matières et coefficients<input type="file" id="subimp" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden></label></div>
     <h2>Matières propres à une classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Matière;coef|Matière;coef. Les autres classes gardent la liste ci-dessus.</p><textarea data-k="cs" aria-label="Matières par classe">${esc(Object.entries(c.cs || {}).map(([k, v]) => k + '|' + v.map(x => x.n + ';' + x.c + (x.cat ? ';' + x.cat : '')).join('|')).join('\n'))}</textarea>
     <h2>Enseignants par matière</h2><p class="mut" style="margin-top:0">Une ligne par matière : Classe|Matière|Nom de l’enseignant</p><textarea data-k="teachers" aria-label="Enseignants">${esc(Object.entries(c.teachers || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
     <h2>Titulaires de classe</h2><p class="mut" style="margin-top:0">Une ligne par classe : Classe|Nom du titulaire</p><textarea data-k="tit" aria-label="Titulaires">${esc(Object.entries(c.tit || {}).map(([k, v]) => k + '|' + v).join('\n'))}</textarea>
@@ -976,7 +1002,7 @@ async function dlTable(fmt, rows, base) {
 const fileName = base => (base + '-' + curExam().name).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w\-]+/g, '-');
 async function dlPdf(spec, base) {
   try {
-    const r = await api('/api/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ school: S.cfg.school, logo: S.cfg.logo || '', pass: S.cfg.pass, max: S.cfg.max, head: S.cfg.head || '', sign: true, toned: true }, spec)) });
+    const r = await api('/api/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ school: S.cfg.school, logo: S.cfg.logo || '', pass: S.cfg.pass, max: S.cfg.max, head: S.cfg.head || '', sig: (S.cfg.sigs && S.cfg.sigs.__dir) || '', sign: true, toned: true }, spec)) });
     saveBlob(fileName(base) + '.pdf', await r.blob());
   } catch (e) { toast('PDF impossible : ' + e.message, 'err') }
 }
@@ -997,10 +1023,10 @@ function pdfClass() {
 function pdfGeneral() {
   const L = allRanked();
   if (!L.length) { toast('Aucune moyenne à exporter', 'warn'); return }
-  dlPdf({ title: 'Classement général', subtitle: curExam().name + ' · toutes les classes · ' + S.cfg.year,
+  dlPdf({ title: 'Classement général' + (genGroup() ? ' – ' + genName() : ''), subtitle: curExam().name + ' · ' + (genGroup() ? genClasses().join(', ') : 'toutes les classes') + ' · ' + S.cfg.year,
     columns: [{ h: 'Rang', w: .8, a: 'c' }, { h: 'Élève', w: 3.6, a: 'l', b: true }, { h: 'Classe', w: 1.4, a: 'c' }, { h: 'Rang cl.', w: 1.4, a: 'c' }, { h: 'Moyenne /' + S.cfg.max, w: 2.4, a: 'r' }, { h: 'Mention', w: 1.9, a: 'c' }],
     rows: L.map(x => [String(x.g), x.s.nom, x.c, String(x.r), f(x.a), mention(x.a)]), vals: L.map(x => x.a), barCol: 4, pillCol: 5, medals: true,
-    stats: rankStats(L.map(x => x.a)), podium: L.slice(0, 3).map(x => ({ n: x.s.nom + ' (' + x.c + ')', a: f(x.a), v: x.a, r: String(x.g) })) }, 'classement-general');
+    stats: rankStats(L.map(x => x.a)), podium: L.slice(0, 3).map(x => ({ n: x.s.nom + ' (' + x.c + ')', a: f(x.a), v: x.a, r: String(x.g) })) }, 'classement-general' + genSlug());
 }
 function pdfDoc() {
   if (UI.docT === 'annuel' || UI.docT === 'annuelg') { annualPdf(UI.docT === 'annuelg'); return }
@@ -1017,9 +1043,31 @@ async function dlBul() {
   const R = ranked(UI.cls); if (!R.length) return;
   const n = R.filter(x => x.a != null).length;
   const css = await (await fetch('/style.css')).text();
-  const h = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Bulletins ${esc(UI.cls)}</title><style>${css}</style></head><body><main>${R.map(x => bul(x, n)).join('')}</main></body></html>`;
+  const h = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Bulletins ${esc(UI.cls)}</title><style>${css}</style></head><body><main>${R.map(x => bul(x, n)).join('')}</main><script>(${fitSetup.toString()})();<\/script></body></html>`;
   saveBlob(('bulletins-' + UI.cls + '-' + curExam().name).replace(/[^\w\-]+/g, '-') + '.html', new Blob([h], { type: 'text/html;charset=utf-8' }));
 }
+/** Ajuste chaque bulletin pour qu'il tienne sur UNE page A4 à l'impression (réduction proportionnelle si nécessaire). */
+function fitSetup() {
+  var W = 190 / 25.4 * 96, H = 277 / 25.4 * 96;
+  function fit() {
+    document.querySelectorAll('.bl').forEach(function (b) {
+      var bar = b.querySelector('.bar'), z = 1, i;
+      b.style.zoom = ''; b.style.width = W + 'px';
+      for (i = 0; i < 5; i++) {
+        b.style.width = (W / z) + 'px'; b.style.zoom = z;
+        var h = b.scrollHeight - (bar ? bar.offsetHeight : 0), w = b.scrollWidth;
+        var nz = Math.min(z, H * 0.97 / h, W / Math.max(w, 1));
+        if (Math.abs(nz - z) < 0.004) break;
+        z = Math.max(0.4, nz);
+      }
+      b.style.zoom = z;
+    });
+  }
+  function unfit() { document.querySelectorAll('.bl').forEach(function (b) { b.style.zoom = ''; b.style.width = '' }) }
+  addEventListener('beforeprint', fit); addEventListener('afterprint', unfit);
+  window.__fitBul = fit; window.__unfitBul = unfit;
+}
+fitSetup();
 function printOne(id) {
   if (!$(`.bul[data-student-id="${CSS.escape(id)}"]`)) {
     const st = byId(id); if (!st) return;
@@ -1094,6 +1142,66 @@ function parsePasted(text) {
     out.push({ p: parts.join(' ').replace(/\s+/g, ' ').trim(), c0: '' });
   });
   return out;
+}
+function subTemplate() {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', rows = [['Classe', 'Matière', 'Coef', 'Catégorie', 'Professeur', 'Titulaire']];
+  S.cfg.classes.forEach(c => subs(c).forEach((m, i) => rows.push([c, m.n, m.c, m.cat || '', teacher(c, m.n), i ? '' : ((S.cfg.tit && S.cfg.tit[c]) || '')])));
+  if (rows.length === 1) rows.push(['6e', 'Français', 4, 'Littéraires', 'M. Dogbé', 'Mme Agbo']);
+  saveBlob('matieres-par-classe.csv', new Blob(['\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+}
+/** Boîte de confirmation avec aperçu (HTML) ; renvoie true si l'utilisateur valide. */
+function confirmBox(html, ok = 'Valider') {
+  return new Promise(res => {
+    const o = document.createElement('div'); o.className = 'cbox';
+    o.innerHTML = `<div class="cbx" role="dialog" aria-modal="true">${html}<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn sec" data-r="0">Annuler</button><button class="btn pri" data-r="1">${esc(ok)}</button></div></div>`;
+    o.addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (b || e.target === o) { o.remove(); res(!!b && b.dataset.r === '1') } });
+    document.body.appendChild(o); const p = o.querySelector('.pri'); if (p) p.focus();
+  });
+}
+/** Importe les matières, coefficients (et catégories / professeurs) par classe depuis un fichier en liste ou en tableau. */
+async function importSubjects(file) {
+  if (!file) return;
+  try {
+    const r = await api('/api/import', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(file.name) }, body: file });
+    const rows = (await r.json()).rows || [];
+    let hr = -1, H = [];
+    for (let i = 0; i < Math.min(rows.length, 12) && hr < 0; i++) { const h = rows[i].map(norm); if (h.some(x => /^(matieres?|disciplines?)$/.test(x))) { hr = i; H = h } }
+    if (hr < 0) { toast('Colonne « Matière » introuvable dans la première ligne du fichier', 'err'); return }
+    const col = re => H.findIndex(x => re.test(x)), cM = col(/^(matieres?|disciplines?)$/), cC = col(/^(classe|classes|class|niveau)$/), cK = col(/^(coef|coefs|coefficient|coefficients|coeff)$/),
+      cG = col(/^(categorie|categories|groupe|type)$/), cP = col(/^(professeur|enseignant|prof|nom du professeur|nom de l enseignant)$/), cT = col(/^(titulaire|professeur principal|prof principal|titulaire de classe)$/);
+    const out = {}, tch = {}, tit = {}; let n = 0, bad = 0;
+    const add = (cl, m, k, cat, pr) => {
+      if (!cl || !m) return;
+      const v = num(String(k ?? '').replace(',', '.').trim());
+      if (k !== undefined && String(k).trim() !== '' && v == null) bad++;
+      if (v === 0 || (v == null && String(k ?? '').trim() === '' && cK < 0 && cC < 0)) return; // tableau : case vide = non enseignée
+      const L = out[cl] = out[cl] || [];
+      if (L.some(z => norm(z.n) === norm(m))) return;
+      L.push({ n: m, c: v != null && v > 0 ? v : 1, cat: cat || '' }); if (pr) tch[cl + '|' + m] = pr; n++;
+    };
+    if (cC >= 0) {
+      let cur = '';
+      rows.slice(hr + 1).forEach(rw => { const cl = String(rw[cC] ?? '').trim() || cur; cur = cl; if (cT >= 0 && cl && String(rw[cT] ?? '').trim()) tit[cl] = String(rw[cT]).trim(); add(cl, String(rw[cM] ?? '').trim(), cK >= 0 ? rw[cK] : '', cG >= 0 ? String(rw[cG] ?? '').trim() : '', cP >= 0 ? String(rw[cP] ?? '').trim() : '') });
+    } else {
+      const skip = new Set([cM, cG, cP, cT]), cols = rows[hr].map((x, i) => [String(x ?? '').trim(), i]).filter(([x, i]) => x && !skip.has(i));
+      if (!cols.length) { toast('Ajoutez une colonne « Classe », ou une colonne par classe contenant les coefficients', 'err'); return }
+      rows.slice(hr + 1).forEach(rw => { const m = String(rw[cM] ?? '').trim(); cols.forEach(([cl, i]) => add(cl, m, rw[i] ?? '', cG >= 0 ? String(rw[cG] ?? '').trim() : '', cP >= 0 ? String(rw[cP] ?? '').trim() : '')) });
+    }
+    const names = Object.keys(out).filter(c => out[c].length);
+    if (!names.length) { toast('Aucune matière trouvée dans le fichier', 'warn'); return }
+    const pv = names.map(c => `<tr><td class="b">${esc(c)}${S.cfg.classes.includes(c) ? '' : ' <small>(nouvelle classe)</small>'}</td><td>${out[c].map(m => esc(m.n) + ' (' + m.c + ')').join(', ')}${tit[c] ? '<br><small>Titulaire : ' + esc(tit[c]) + '</small>' : ''}</td></tr>`).join('');
+    if (!await confirmBox(`<h3 style="margin-top:0">Aperçu de l’import</h3><p class="mut">${n} matière(s) pour ${names.length} classe(s). Les classes ci-dessous verront leur liste de matières remplacée.${bad ? ' ' + bad + ' coefficient(s) illisible(s) seront mis à 1.' : ''}</p><div class="scroll" style="max-height:50vh"><table class="rows"><thead><tr><th>Classe</th><th>Matières (coefficient)</th></tr></thead><tbody>${pv}</tbody></table></div>`, 'Importer')) return;
+    snap('import des matières');
+    S.cfg.cs = S.cfg.cs || {}; S.cfg.teachers = S.cfg.teachers || {}; S.cfg.tit = S.cfg.tit || {}; Object.assign(S.cfg.tit, tit);
+    names.forEach(c => {
+      if (!S.cfg.classes.includes(c)) S.cfg.classes.push(c);
+      S.cfg.cs[c] = out[c];
+      out[c].forEach(m => { if (m.cat && !(S.cfg.categories || []).some(k => k.name === m.cat)) (S.cfg.categories = S.cfg.categories || []).push({ name: m.cat, kind: 'normal' }) });
+    });
+    Object.assign(S.cfg.teachers, tch);
+    logit('Import des matières : ' + names.length + ' classe(s)'); save(); draw();
+    toast(n + ' matière(s) importée(s) pour ' + names.length + ' classe(s)' + (bad ? ' · ' + bad + ' coefficient(s) illisible(s) mis à 1' : ''), bad ? 'warn' : 'good', { label: '↩ Annuler', fn: undo });
+  } catch (e) { toast('Import impossible : ' + (e.message || e), 'err') }
 }
 async function importFile(file) {
   if (!file) return;
@@ -1273,11 +1381,14 @@ document.addEventListener('click', async e => {
     case 'subquick': UI.subSel = d.subject || ''; draw(); break;
     case 'pdfc': pdfClass(); break;
     case 'pdfg': pdfGeneral(); break;
+    case 'addgrp': S.cfg.groups = S.cfg.groups || []; S.cfg.groups.push({ id: 'g-' + uid(), name: 'Classement ' + (S.cfg.groups.length + 1), classes: [] }); save(); draw(); break;
+    case 'delgrp': { const g = S.cfg.groups[+d.i]; if (g && confirm('Supprimer le classement « ' + g.name + ' » ?')) { snap('suppression classement'); S.cfg.groups.splice(+d.i, 1); if (UI.grp === g.id) UI.grp = ''; save(); draw() } break }
+    case 'subtpl': subTemplate(); break;
     case 'pdfd': pdfDoc(); break;
     case 'dlrx': dlTable('xlsx', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dlrc': dlTable('csv', clsRows(), 'classement-' + UI.cls.replace(/\s+/g, '-')); break;
-    case 'dlx': dlTable('xlsx', genRows(), 'classement-general'); break;
-    case 'dlc': dlTable('csv', genRows(), 'classement-general'); break;
+    case 'dlx': dlTable('xlsx', genRows(), 'classement-general' + genSlug()); break;
+    case 'dlc': dlTable('csv', genRows(), 'classement-general' + genSlug()); break;
     case 'dldx': dlTable('xlsx', docRows(), UI.docT + '-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dldc': dlTable('csv', docRows(), UI.docT + '-' + UI.cls.replace(/\s+/g, '-')); break;
     case 'dlb': dlBul(); break;
@@ -1389,6 +1500,10 @@ document.addEventListener('change', async e => {
   if (d.pf) { draw(); return }
   if (d.a === 'cls') { UI.cls = t.value; UI.subSel = ''; draw(); return }
   if (d.a === 'sub') { UI.subSel = t.value; draw(); return }
+  if (d.grn !== undefined) { const g = S.cfg.groups[+d.grn]; if (g && t.value.trim()) { g.name = t.value.trim(); save() } return }
+  if (d.grc !== undefined) { const g = S.cfg.groups[+d.grc]; if (g) { g.classes = t.checked ? [...new Set([...g.classes, t.value])] : g.classes.filter(x => x !== t.value); save() } return }
+  if (d.a === 'grp') { UI.grp = t.value; draw(); return }
+  if (t.id === 'subimp') { const fl = t.files[0]; t.value = ''; importSubjects(fl); return }
   if (d.a === 'nsub') { UI.noteSub = t.value; draw(); return }
   if (d.a === 'doc') { UI.docT = t.value; draw(); return }
   if (d.a === 'exam') { S.cur = t.value; save(); draw(); return }
@@ -1411,6 +1526,8 @@ document.addEventListener('change', async e => {
   const c = S.cfg, parseCoef = (v) => num((v || '').replace(',', '.')) || 1;
   if (k === 'subjects') c.subjects = lines(t.value).map(l => { const [n, v, cat] = l.split(/[;\t:]/); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n);
   else if (k === 'cs') { c.cs = {}; lines(t.value).forEach(l => { const p = l.split('|').map(x => x.trim()); if (p.length > 1) c.cs[p[0]] = p.slice(1).map(q => { const [n, v, cat] = q.split(';'); return { n: n.trim(), c: parseCoef(v), cat: (cat || '').trim() } }).filter(x => x.n) }) }
+  else if (k === 'groups') { const seen = new Set(); c.groups = lines(t.value).map(l => { const [n, cl] = l.split('|'); const name = (n || '').trim(); let id = 'g-' + norm(name).replace(/ /g, '-'); while (seen.has(id)) id += '-'; seen.add(id); return { id, name, classes: (cl || '').split(/[;,]/).map(x => x.trim()).filter(Boolean) } }).filter(g => g.name && g.classes.length); if (UI.grp && !c.groups.some(g => g.id === UI.grp)) UI.grp = '' }
+  else if (k === 'dec') c.dec = lines(t.value).map(l => { const [n, m] = l.split(';'); return { l: (n || '').trim(), min: num((m || '').replace(',', '.')) || 0 } }).filter(r => r.l)
   else if (k === 'autoOn') { c.auto = c.auto || {}; c.auto.on = t.value === '1' }
   else if (k === 'autoTrav' || k === 'autoCond') { c.auto = c.auto || {}; c.auto[k === 'autoTrav' ? 'trav' : 'cond'] = lines(t.value).map(l => { const [n, m] = l.split(';'); return { l: (n || '').trim(), min: num((m || '').replace(',', '.')) || 0 } }).filter(r => r.l) }
   else if (k === 'categories') c.categories = parseCats(t.value);

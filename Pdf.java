@@ -35,6 +35,7 @@ public final class Pdf {
     private StringBuilder pg;
     private final byte[] logoRgb; private final int logoW, logoH;
 
+    private byte[] sigRgb; private int sigW, sigH;
     private Pdf(byte[] rgb, int w, int h) { logoRgb = rgb; logoW = w; logoH = h; }
 
     // ------------------------------------------------------------------ primitives
@@ -124,6 +125,8 @@ public final class Pdf {
 
     public static byte[] render(Map<?, ?> spec) throws IOException {
         Pdf p = loadLogo(str(spec.get("logo")));
+        Pdf sg = loadLogo(str(spec.get("sig")));
+        p.sigRgb = sg.logoRgb; p.sigW = sg.logoW; p.sigH = sg.logoH;
         p.layout(spec);
         return p.write();
     }
@@ -246,6 +249,10 @@ public final class Pdf {
             text(W - M, y + 16, "Le Chef d'établissement" , true, 10, NAVY, 'r');
             if (!head.isEmpty()) text(W - M, y + 56, head, false, 10, INK, 'r');
             rect(W - M - 150, y + 44, 150, 0.8, MUT);
+            if (sigRgb != null) {
+                double bw = 120, bh = 34, sc = Math.min(bw / sigW, bh / sigH), dw = sigW * sc, dh = sigH * sc;
+                pg.append("q ").append(n(dw)).append(" 0 0 ").append(n(dh)).append(' ').append(n(W - M - 75 - dw / 2)).append(' ').append(n(H - (y + 43) )).append(" cm /Im2 Do Q\n");
+            }
         }
         // ---- pieds de page
         String who = "Généré le " + LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) + " · Examens Blancs";
@@ -299,7 +306,7 @@ public final class Pdf {
         List<Integer> off = new ArrayList<>();
         out.write("%PDF-1.4\n%âãÏÓ\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         int np = pages.size();
-        int firstPage = 6;
+        int firstPage = 7;
         StringBuilder kids = new StringBuilder();
         for (int i = 0; i < np; i++) kids.append(firstPage + 2 * i).append(" 0 R ");
         obj(out, off, 1, "<< /Type /Catalog /Pages 2 0 R >>");
@@ -310,7 +317,11 @@ public final class Pdf {
             byte[] z = deflate(logoRgb);
             stream(out, off, 5, "<< /Type /XObject /Subtype /Image /Width " + logoW + " /Height " + logoH + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + z.length + " >>", z);
         } else obj(out, off, 5, "null");
-        String res = "/Resources << /Font << /F1 3 0 R /F2 4 0 R >>" + (logoRgb != null ? " /XObject << /Im1 5 0 R >>" : "") + " >>";
+        if (sigRgb != null) {
+            byte[] z = deflate(sigRgb);
+            stream(out, off, 6, "<< /Type /XObject /Subtype /Image /Width " + sigW + " /Height " + sigH + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + z.length + " >>", z);
+        } else obj(out, off, 6, "null");
+        String res = "/Resources << /Font << /F1 3 0 R /F2 4 0 R >>" + ((logoRgb != null || sigRgb != null) ? " /XObject << " + (logoRgb != null ? "/Im1 5 0 R " : "") + (sigRgb != null ? "/Im2 6 0 R " : "") + ">>" : "") + " >>";
         for (int i = 0; i < np; i++) {
             obj(out, off, firstPage + 2 * i, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + n(W) + " " + n(H) + "] " + res + " /Contents " + (firstPage + 2 * i + 1) + " 0 R >>");
             byte[] z = deflate(pages.get(i).toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));

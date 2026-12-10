@@ -11,7 +11,7 @@ rem ==========================================================================
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
-set VERSION=1.5.7
+set VERSION=1.6.0
 set TYPE=%1
 if "%TYPE%"=="" set TYPE=exe
 

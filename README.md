@@ -37,6 +37,14 @@ Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
 - **Limites de travail par compte** (Paramètres → Réseau et comptes) : pour chaque utilisateur, classes visibles et matières modifiables. Le serveur filtre ce que le compte lit et refuse toute écriture hors de ses droits (autre classe, autre matière, paramètres, examens, suppression d'élèves).
 - **Application Android (APK)** : dossier `android/`. Le workflow `build-android.yml` assemble le projet Gradle à partir des fichiers `android-*.txt` et produit `Examens_Blancs.apk` (signé avec `examens.keystore`, ce qui permet les mises à jour par-dessus). L'application affiche le serveur du PC ; les données restent sur le PC. Les exports (PDF, Excel) sont enregistrés dans « Téléchargements ».
 
+## Nouveautés 1.6
+
+- **Bulletin sur une seule page A4**, quel que soit le nombre de matières (réduction automatique à l'impression et dans le fichier HTML téléchargé).
+- **Classements généraux** : cases à cocher pour choisir les classes de chaque classement (Paramètres).
+- **Poids de chaque période** dans la moyenne annuelle et **décision de fin d'année** (seuils réglables), sur le classement annuel et sur le bulletin.
+- **Import des matières par classe** : modèle téléchargeable, aperçu avant validation, colonne Titulaire facultative.
+- **Signature du directeur** sur les PDF de classement.
+
 ## Nouveautés 1.5
 
 - **Bulletin au format officiel** (en-tête à trois blocs, tableau par catégories avec « Moyenne des Matières … » et rang, notes d'interrogations/devoirs/composition, résultat, résultats de l'année, statistiques de la classe, cases Travail / Conduite / Assiduité / Régularité, signatures).
@@ -47,6 +55,8 @@ Interface : `src/main/resources/web/`. Serveur : `src/main/java/app/examens/`.
 - **Charte professionnelle** bleu marine et or, avec un logo d'application fixe (il ne change plus avec le logo de l'établissement, qui reste utilisé sur les bulletins et les PDF).
 - **Travail et conduite automatiques** : les cases du bulletin se cochent d'après la moyenne (seuils modifiables dans Paramètres) ; un clic permet de corriger.
 - **Robustesse** : import des fichiers eSchool (tableau HTML enregistré en .xls), collage d'un tableau copié, réparation automatique des fichiers de données abîmés (lignes vides, champs manquants).
+- **Classements généraux au choix** : définissez des groupes de classes (Paramètres) ; le classement général et le classement annuel général se font pour le groupe choisi.
+- **Import des matières et coefficients par classe** (liste ou tableau, Excel/CSV), avec catégories et professeurs facultatifs.
 - **Signatures importables** (directeur, titulaires, enseignants) apposées automatiquement sur les bulletins.
 
 ## Nouveautés 1.4
